@@ -47,8 +47,7 @@ OPTIONAL (defaults are fine)
 4. alert_email        Email that gets a message for every new ticket. "" = none.
                       AWS sends a confirmation email first: click the link once.
 5. aws_region         Default "us-east-1". Must offer Bedrock AgentCore and
-                      Titan Text Embeddings V2. If you change it, use the same
-                      value in infra\bootstrap (terraform apply -var aws_region=...).
+                      Titan Text Embeddings V2.
 6. project_name       Default "it-helpdesk". Prefix of every resource name.
 7. environment        Default "dev".
 8. jira_secret_version, gemini_api_key_version, cognito_m2m_credentials_version
@@ -92,7 +91,7 @@ Workflow: .github\workflows\terraform.yml
     sync-kb  only re-index the knowledge base
     check    only fmt/validate/syntax (no AWS)
     destroy  delete everything - also type "destroy" in the confirm box
-             (waits for approval). The state bucket from bootstrap stays.
+             (waits for approval). The state bucket and its history stay.
 
 One-time setup:
 
@@ -112,8 +111,6 @@ One-time setup:
       JIRA_API_TOKEN          your NEW Jira API token
 
     Tab "Variables" (plain values)
-      TF_STATE_BUCKET    output state_bucket of infraootstrap
-                         (or "bucket" in infraackend.hcl)
       JIRA_BASE_URL      e.g. https://your-site.atlassian.net
       JIRA_EMAIL         Jira account email
       JIRA_PROJECT_KEY   e.g. SCRUM
@@ -122,6 +119,10 @@ One-time setup:
 
 15. GitHub repo > Settings > Environments > New environment "dev"
     > Required reviewers: add yourself. Every deploy then waits for your OK.
+
+The Terraform state bucket is created automatically on the first run
+(name it-helpdesk-tfstate-<account-id>). It keeps the history: every old
+state version, and every plan under it-helpdesk/dev/plans/.
 
 CI and your laptop share the same remote state, so both can run terraform.
 They must use the same values: keep GitHub and terraform.tfvars in sync.

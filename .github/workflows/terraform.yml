@@ -3,22 +3,22 @@
 # Automatic runs:
 #   Every push / pull request : check   - fmt, validate, Python + JSON syntax (no AWS needed)
 #   Pull request to main      : plan    - shows what would change in AWS
-#   Push to main              : apply   - terraform apply + re-index the knowledge base
+#   Push to main              : apply   - plan, apply that exact plan, re-index the KB
 #
 # Manual runs: Actions tab > terraform > "Run workflow" > choose an action:
-#   check    - only the checks (no AWS)
-#   plan     - show what would change
-#   apply    - deploy (terraform apply + re-index the knowledge base)
-#   sync-kb  - only re-index the knowledge base (after changing KBDocs/ files
-#              that were already uploaded)
-#   destroy  - delete EVERYTHING (type "destroy" in the confirm box)
+#   plan | apply | sync-kb | check | destroy  (destroy: type "destroy" to confirm)
+#
+# State bucket: created and configured automatically by
+# infra/bootstrap/bootstrap_state.sh (name = it-helpdesk-tfstate-<account-id>).
+# History kept in that bucket:
+#   it-helpdesk/dev/terraform.tfstate                 every version kept (S3 versioning)
+#   it-helpdesk/dev/plans/<time>_run<id>_<action>/    tfplan, plan.txt, info.txt
+#                                                     (+ apply.txt after an apply)
 #
 # apply and destroy wait for approval in the GitHub environment "dev"
 # (if you added yourself as a required reviewer).
 #
-# AWS login uses the access key stored in the GitHub secrets AWS_ACCESS_KEY_ID
-# and AWS_SECRET_ACCESS_KEY. Setup of every variable/secret used below:
-# VALUES_TO_PROVIDE.txt, section "CI/CD".
+# Secrets/variables used below: VALUES_TO_PROVIDE.txt, section "CI/CD".
 
 name: terraform
 
@@ -50,24 +50,19 @@ permissions:
 
 defaults:
   run:
+    shell: bash # = bash -e -o pipefail: any failing command stops the job
     working-directory: infra
 
 env:
+  PROJECT: it-helpdesk
   ENVIRONMENT: dev
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
 
-  # Where the Terraform state is (bucket made by infra/bootstrap).
-  BACKEND_ARGS: >-
-    -backend-config=bucket=${{ vars.TF_STATE_BUCKET }}
-    -backend-config=key=it-helpdesk/dev/terraform.tfstate
-    -backend-config=region=${{ vars.AWS_REGION || 'us-east-1' }}
-    -backend-config=encrypt=true
-    -backend-config=use_lockfile=true
-
   # Terraform reads TF_VAR_<name> as the value of variable <name>.
   # These replace infra/terraform.tfvars, which is never committed.
-  TF_VAR_aws_region: ${{ vars.AWS_REGION || 'us-east-1' }}
+  TF_VAR_project_name: it-helpdesk
   TF_VAR_environment: dev
+  TF_VAR_aws_region: ${{ vars.AWS_REGION || 'us-east-1' }}
   TF_VAR_gemini_model_id: ${{ vars.GEMINI_MODEL_ID || 'gemini-3.8-flash' }}
   TF_VAR_gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
   TF_VAR_gemini_api_key_version: ${{ vars.GEMINI_API_KEY_VERSION || '1' }}
@@ -80,7 +75,6 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Runs before plan / apply. Skipped for sync-kb and destroy.
   check:
     if: github.event_name != 'workflow_dispatch' || contains(fromJSON('["check","plan","apply"]'), inputs.action)
     runs-on: ubuntu-latest
@@ -112,98 +106,25 @@ jobs:
           done
 
   # ---------------------------------------------------------------------------
-  plan:
-    needs: check
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.action == 'plan')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: "1.x"
-          terraform_wrapper: false
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ env.AWS_REGION }}
-
-      - name: Terraform init
-        run: terraform init -input=false $BACKEND_ARGS
-
-      - name: Terraform plan
-        run: |
-          terraform plan -input=false -no-color -lock-timeout=5m | tee plan.txt
-          {
-            echo "### Terraform plan"
-            echo '```'
-            grep -E "^Plan:|No changes" plan.txt || echo "see job log"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # ---------------------------------------------------------------------------
-  apply:
+  # plan / apply / destroy all follow the same steps:
+  #   state bucket ready -> init -> plan (saved to S3) -> [apply that plan]
+  terraform:
     needs: check
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || (github.event_name == 'workflow_dispatch' && inputs.action == 'apply')
+      always() && (needs.check.result == 'success' || needs.check.result == 'skipped')
+      && (
+        github.event_name == 'pull_request'
+        || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["plan","apply","destroy"]'), inputs.action))
+      )
     runs-on: ubuntu-latest
-    environment: dev # approval gate
+    # Approval gate only for jobs that change AWS.
+    environment: ${{ (github.event_name == 'push' || inputs.action == 'apply' || inputs.action == 'destroy') && 'dev' || 'plan-only' }}
+    env:
+      ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || (github.event_name == 'push' && 'apply' || 'plan') }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: "1.x"
-          terraform_wrapper: false
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ env.AWS_REGION }}
-
-      - name: Terraform init
-        run: terraform init -input=false $BACKEND_ARGS
-
-      - name: Terraform apply
-        run: terraform apply -input=false -auto-approve -lock-timeout=5m
-
-      # Re-index the KB so new/changed PDFs in KBDocs/ become searchable.
-      - name: Sync knowledge base
-        run: |
-          JOB=$(eval "$(terraform output -raw kb_sync_command)" --query ingestionJob.ingestionJobId --output text)
-          echo "Started KB ingestion job: $JOB" | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # ---------------------------------------------------------------------------
-  sync-kb:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'sync-kb'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: "1.x"
-          terraform_wrapper: false
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ env.AWS_REGION }}
-
-      - name: Terraform init
-        run: terraform init -input=false $BACKEND_ARGS
-
-      - name: Sync knowledge base
-        run: |
-          JOB=$(eval "$(terraform output -raw kb_sync_command)" --query ingestionJob.ingestionJobId --output text)
-          echo "Started KB ingestion job: $JOB" | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # ---------------------------------------------------------------------------
-  destroy:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy'
-    runs-on: ubuntu-latest
-    environment: dev # approval gate
-    steps:
-      - name: Check confirmation
+      - name: Check destroy confirmation
+        if: env.ACTION == 'destroy'
         working-directory: .
         env:
           CONFIRM: ${{ inputs.confirm }}
@@ -224,8 +145,79 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Terraform init
-        run: terraform init -input=false $BACKEND_ARGS
+      - name: State bucket (create if missing)
+        run: bash bootstrap/bootstrap_state.sh "$PROJECT" "$ENVIRONMENT" "$AWS_REGION"
 
-      - name: Terraform destroy
-        run: terraform destroy -input=false -auto-approve -lock-timeout=5m
+      - name: Terraform init
+        run: terraform init -input=false -backend-config=backend.hcl
+
+      - name: Terraform plan (saved to S3)
+        run: |
+          DESTROY_FLAG=""
+          if [ "$ACTION" = "destroy" ]; then DESTROY_FLAG="-destroy"; fi
+
+          terraform plan -input=false -lock-timeout=5m $DESTROY_FLAG -out=tfplan
+          terraform show -no-color tfplan > plan.txt
+
+          RUN_DIR="$PLANS_PATH/$(date -u +%Y-%m-%dT%H-%M-%SZ)_run${GITHUB_RUN_ID}_${ACTION}"
+          cat > info.txt <<INFO
+          action : $ACTION
+          event  : $GITHUB_EVENT_NAME
+          branch : $GITHUB_REF_NAME
+          commit : $GITHUB_SHA
+          by     : $GITHUB_ACTOR
+          run    : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          INFO
+          aws s3 cp tfplan   "$RUN_DIR/tfplan"
+          aws s3 cp plan.txt "$RUN_DIR/plan.txt"
+          aws s3 cp info.txt "$RUN_DIR/info.txt"
+          echo "RUN_DIR=$RUN_DIR" >> "$GITHUB_ENV"
+
+          {
+            echo "### Terraform $ACTION"
+            echo '```'
+            grep -E "^Plan:|No changes" plan.txt || echo "see job log"
+            echo '```'
+            echo "Saved to \`$RUN_DIR/\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Applies exactly the plan saved above (nothing else can sneak in).
+      - name: Terraform apply
+        if: env.ACTION == 'apply' || env.ACTION == 'destroy'
+        run: |
+          terraform apply -input=false -lock-timeout=5m tfplan | tee apply.txt
+          aws s3 cp apply.txt "$RUN_DIR/apply.txt"
+
+      # Re-index the KB so new/changed documents in KBDocs/ become searchable.
+      - name: Sync knowledge base
+        if: env.ACTION == 'apply'
+        run: |
+          JOB=$(eval "$(terraform output -raw kb_sync_command)" --query ingestionJob.ingestionJobId --output text)
+          echo "Started KB ingestion job: $JOB" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  sync-kb:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'sync-kb'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.x"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: State bucket (create if missing)
+        run: bash bootstrap/bootstrap_state.sh "$PROJECT" "$ENVIRONMENT" "$AWS_REGION"
+
+      - name: Terraform init
+        run: terraform init -input=false -backend-config=backend.hcl
+
+      - name: Sync knowledge base
+        run: |
+          JOB=$(eval "$(terraform output -raw kb_sync_command)" --query ingestionJob.ingestionJobId --output text)
+          echo "Started KB ingestion job: $JOB" | tee -a "$GITHUB_STEP_SUMMARY"

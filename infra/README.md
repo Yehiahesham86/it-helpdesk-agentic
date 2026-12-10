@@ -20,7 +20,7 @@ Jira settings live in Secrets Manager.
 
 | File | What it creates |
 |---|---|
-| `bootstrap/main.tf` | S3 bucket for Terraform state (run once) and writes `backend.hcl` |
+| `bootstrap/bootstrap_state.sh` | Creates the state bucket if missing (name from your account ID), turns on versioning + encryption, writes `backend.hcl`. Safe to run every time; CI runs it on every job |
 | `providers.tf` | Provider versions, S3 backend, default tags |
 | `variables.tf` | All inputs (you set them in `terraform.tfvars`) |
 | `locals.tf` | Account, region and resource-name prefix |
@@ -50,13 +50,14 @@ Modules (`modules/<name>/`, each with `main.tf`, `variables.tf`, `outputs.tf`):
 ## Deploy
 
 ```powershell
-# 1. Once per account: state bucket (also writes infra/backend.hcl)
-cd infra/bootstrap
-terraform init
-terraform apply
+# Easiest: let GitHub Actions do everything (see CI/CD below).
+# From your laptop instead (Git Bash / WSL / Linux / macOS, AWS CLI logged in):
+
+# 1. State bucket: created if missing, then writes infra/backend.hcl
+bash infra/bootstrap/bootstrap_state.sh it-helpdesk dev us-east-1
 
 # 2. Main stack
-cd ..
+cd infra
 terraform init -backend-config=backend.hcl
 terraform plan
 terraform apply
@@ -104,7 +105,7 @@ cd infra
 terraform destroy
 ```
 
-The state bucket made by `bootstrap/` is protected and stays. Delete it by hand only
+The state bucket (with all state and plan history) is not managed by Terraform, so it stays. Delete it by hand only
 if you are finished with the project.
 
 ## Good to know
@@ -112,7 +113,7 @@ if you are finished with the project.
 * **Tool names.** The Gateway exposes the tools as `<target>___<tool>`, e.g.
   `jira___create_jira_ticket` and `kb___search_knowledge_base`. The system prompt refers to them
   by their tool name and the model matches them.
-* **Region.** `aws_region` in `terraform.tfvars` and in `bootstrap/` must be the same (both default to `us-east-1`).
+* **Region.** Pass the same region to `bootstrap_state.sh` as `aws_region` in `terraform.tfvars` (default `us-east-1`).
 * **Secrets in state.** The Jira token and the Gemini key are write-only, so they are not in state. The Cognito M2M client
   secret is in state, because Cognito returns it as a normal attribute. The state bucket is
   private and encrypted, so keep access to it limited.
@@ -138,8 +139,11 @@ if you are finished with the project.
 | `apply` | Deploys and re-indexes the KB (waits for approval) |
 | `sync-kb` | Only re-indexes the knowledge base |
 | `check` | Only the checks, no AWS |
-| `destroy` | Deletes everything. Type `destroy` in the *confirm* box; waits for approval. The state bucket (bootstrap) is kept |
+| `destroy` | Deletes everything. Type `destroy` in the *confirm* box; waits for approval. The state bucket and its history are kept |
 
 * **AWS login:** an IAM user's access key, stored as the GitHub secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Use a dedicated user, never root keys, and rotate the key from time to time.
 * **Values:** `terraform.tfvars` is never committed, so CI passes the same values as `TF_VAR_*` from GitHub variables and secrets. The list is in `VALUES_TO_PROVIDE.txt`, section CI/CD.
-* **State:** CI uses the same S3 state and lock file as your laptop.
+* **State bucket:** created automatically on the first run (`it-helpdesk-tfstate-<account-id>`); no bucket name to configure.
+* **History:** S3 versioning keeps every old version of `terraform.tfstate`. Every run also saves its plan in `it-helpdesk/dev/plans/<time>_run<id>_<action>/`: `tfplan` (the exact plan that was applied), `plan.txt` (readable), `info.txt` (commit, branch, who, link to the run) and `apply.txt` (apply output).
+* **Restore an old state:** S3 console → state bucket → `terraform.tfstate` → *Show versions* → download the version you need.
+* **Laptop and CI** use the same state and lock file.

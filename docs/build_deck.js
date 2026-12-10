@@ -389,7 +389,7 @@ function label(s, text, x, y, w, o = {}) {
     altText: "S3 bucket icon" });
   s4.addText("Remote state", { x: mx + 0.7, y: 5.45, w: mw - 0.8, h: 0.45, fontSize: 13, bold: true, color: C.text1,
     margin: 0, valign: "middle", isTextBox: true, objectName: "state-name" });
-  s4.addText("S3 backend · versioned · AES256\nuse_lockfile = true\ncreated once by bootstrap/", { x: mx + 0.2, y: 5.95,
+  s4.addText("versioned = history · AES256\nplans saved per run · lockfile\nbucket auto-created by CI", { x: mx + 0.2, y: 5.95,
     w: mw - 0.3, h: 0.8, fontSize: 11, color: C.text2, margin: 0, valign: "top", isTextBox: true,
     objectName: "state-text" });
 
