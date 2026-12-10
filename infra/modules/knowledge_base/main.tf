@@ -2,7 +2,7 @@
 # Vectors are stored in S3 Vectors (cheap, serverless - no OpenSearch).
 #
 # After the first apply, and after you change any KB document, run the
-# "kb_sync_command" output (the CI/CD deploy does this for you) so the new
+# "kb_sync_command" output (manual - needs a Titan Embeddings quota) so the new
 # documents are indexed.
 
 data "aws_caller_identity" "current" {}

@@ -6,7 +6,7 @@ variable "name" {
 # --- Model: Google Gemini ---
 
 variable "gemini_model_id" {
-  description = "Gemini model, e.g. gemini-3.8-flash."
+  description = "Gemini model, e.g. gemini-2.5-flash."
   type        = string
 }
 

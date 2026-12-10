@@ -1,12 +1,12 @@
 # CI/CD for the IT Helpdesk AI Harness.
 #
-# Automatic runs:
-#   Every push / pull request : check   - fmt, validate, Python + JSON syntax (no AWS needed)
-#   Pull request to main      : plan    - shows what would change in AWS
-#   Push to main              : apply   - plan, then apply that exact plan
+# Automatic runs (never change AWS):
+#   Every push / pull request : check - fmt, validate, unit tests, JSON syntax (no AWS needed)
+#   Push / pull request to main: plan  - shows what would change in AWS
 #
-# Manual runs: Actions tab > terraform > "Run workflow" > choose an action:
+# Changing AWS is manual only: Actions tab > terraform > "Run workflow" >
 #   plan | apply | check | destroy  (destroy: type "destroy" to confirm)
+#   apply = plan, then apply exactly that saved plan.
 #
 # State bucket: created and configured automatically by
 # infra/bootstrap/bootstrap_state.sh (name = it-helpdesk-tfstate-<account-id>).
@@ -18,7 +18,11 @@
 # apply and destroy wait for approval in the GitHub environment "dev"
 # (if you added yourself as a required reviewer).
 #
-# Secrets/variables used below: VALUES_TO_PROVIDE.txt, section "CI/CD".
+# AWS login: GitHub OIDC. GitHub hands the job a short-lived token, AWS swaps
+# it for temporary credentials of the role in vars.AWS_ROLE_ARN (created by
+# infra/github_oidc). No AWS keys are stored in GitHub.
+#
+# Secrets/variables used below: SETUP.md, section "CI/CD".
 
 name: terraform
 
@@ -47,6 +51,7 @@ concurrency:
 
 permissions:
   contents: read
+  id-token: write # lets the job ask GitHub for an OIDC token (AWS login)
 
 defaults:
   run:
@@ -63,7 +68,7 @@ env:
   TF_VAR_project_name: it-helpdesk
   TF_VAR_environment: dev
   TF_VAR_aws_region: ${{ vars.AWS_REGION || 'us-east-1' }}
-  TF_VAR_gemini_model_id: ${{ vars.GEMINI_MODEL_ID || 'gemini-3.8-flash' }}
+  TF_VAR_gemini_model_id: ${{ vars.GEMINI_MODEL_ID || 'gemini-2.5-flash' }}
   TF_VAR_gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
   TF_VAR_gemini_api_key_version: ${{ vars.GEMINI_API_KEY_VERSION || '1' }}
   TF_VAR_jira_base_url: ${{ vars.JIRA_BASE_URL }}
@@ -97,6 +102,12 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Unit tests (AWS and Jira are mocked)
+        working-directory: .
+        run: |
+          pip install --quiet -r tests/requirements.txt
+          python -m pytest tests -q
+
       - name: Python and JSON syntax
         working-directory: AI_Harness_Code
         run: |
@@ -118,10 +129,11 @@ jobs:
         || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["plan","apply","destroy"]'), inputs.action))
       )
     runs-on: ubuntu-latest
-    # Approval gate only for jobs that change AWS.
-    environment: ${{ (github.event_name == 'push' || inputs.action == 'apply' || inputs.action == 'destroy') && 'dev' || 'plan-only' }}
+    # Approval gate only for the manual jobs that change AWS.
+    environment: ${{ (inputs.action == 'apply' || inputs.action == 'destroy') && 'dev' || 'plan-only' }}
     env:
-      ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || (github.event_name == 'push' && 'apply' || 'plan') }}
+      # Push and pull request only plan. apply/destroy come from "Run workflow".
+      ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'plan' }}
     steps:
       - name: Check destroy confirmation
         if: env.ACTION == 'destroy'
@@ -141,8 +153,7 @@ jobs:
           terraform_wrapper: false
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: State bucket (create if missing)

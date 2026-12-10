@@ -161,6 +161,8 @@ function label(s, text, x, y, w, o = {}) {
     file: fa.FaFileAlt, cubes: fa.FaCubes, lock: fa.FaLock, shield: fa.FaUserShield, tags: fa.FaTags,
     sliders: fa.FaSlidersH, code: fa.FaCode, pdf: fa.FaFilePdf, tf: si.SiTerraform, cloud: fa.FaCloud,
   };
+  Object.assign(want, { github: fa.FaGithub, branch: fa.FaCodeBranch, check: fa.FaCheckCircle,
+    plan: fa.FaClipboardList, approve: fa.FaUserCheck, play: fa.FaPlay, vial: fa.FaVial });
   for (const [k, v] of Object.entries(want)) I[k] = await icon(v);
   I.jiraLogo = await icon(si.SiJira, "#FFFFFF");
   I.gemini = await icon(si.SiGooglegemini, "#4285F4");
@@ -172,7 +174,7 @@ function label(s, text, x, y, w, o = {}) {
   pres.addSection({ title: "Overview" });
   const s1 = pres.addSlide({ masterName: "TITLE_DARK", sectionTitle: "Overview" });
   s1.addText("IT Helpdesk AI Harness on AWS", { placeholder: "title" });
-  s1.addText("Architecture map · Terraform-managed AgentCore Harness, Gateway and Bedrock Knowledge Base",
+  s1.addText("AgentCore Harness + Gateway · Bedrock Knowledge Base · Cognito · Terraform + GitHub Actions (OIDC)",
     { placeholder: "body" });
   const legend = [
     ["AWS Lambda", A.lambda], ["Amazon S3", A.s3], ["Amazon Bedrock", A.bedrock],
@@ -216,11 +218,15 @@ function label(s, text, x, y, w, o = {}) {
   label(s2, "Outside AWS", LX, BY + 0.09, LW, { bold: true, color: C.text1, size: 11, id: "left-label" });
   label(s2, "External SaaS", RX, BY + 0.09, RW, { bold: true, color: C.text1, size: 11, id: "right-label" });
 
+  // Outside AWS (left): Gemini is Google's API, not an AWS service.
+  card(s2, { id: "gemini", x: LX, y: R1, w: LW, ic: I.gemini, color: C.background1, alt: "Google Gemini",
+    name: "Google Gemini", cap: "model · direct API" });
   card(s2, { id: "user", x: LX, y: R2, w: LW, aws: A.user, name: "Employee", cap: "asks an IT question" });
   card(s2, { id: "ui", x: LX, y: R3, w: LW, aws: A.client, name: "Streamlit UI", cap: "Cognito sign-in" });
-  card(s2, { id: "s3", x: c1, y: R1, w: w1, aws: A.s3, name: "S3 artifacts bucket", cap: "kb/ · skills/" });
-  card(s2, { id: "kb", x: c1, y: R2, w: w1, aws: A.bedrock, name: "Bedrock Knowledge Base", cap: "S3 Vectors index" });
-  card(s2, { id: "invoke", x: c1, y: R3, w: w1, aws: A.lambda, name: "Invoke Lambda", cap: "env: HARNESS_ARN" });
+
+  // Column 1: skill files + entry Lambda (row 1 left free for the Gemini call)
+  card(s2, { id: "s3", x: c1, y: R2, w: w1, aws: A.s3, name: "S3 artifacts bucket", cap: "skills/ · kb/ docs" });
+  card(s2, { id: "invoke", x: c1, y: R3, w: w1, aws: A.lambda, name: "Invoke Lambda", cap: "user-bound session" });
 
   const hy = R1, hh = R3 + H - R1;
   s2.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: c2, y: hy, w: w2, h: hh, rectRadius: 0.1,
@@ -229,7 +235,7 @@ function label(s, text, x, y, w, o = {}) {
     altText: "Amazon Bedrock AgentCore icon" });
   s2.addText("AgentCore Harness", { x: c2 + 0.64, y: hy + 0.08, w: w2 - 0.7, h: 0.52, fontSize: 12, bold: true,
     color: C.text1, margin: 0, valign: "middle", isTextBox: true, objectName: "harness-name" });
-  const chips = ["Model · Gemini API", "System prompt", "Skill · SKILL.md", "Identity · key + OAuth", "Gateway tools · MCP"];
+  const chips = ["Model · Gemini", "System prompt", "Skill · SKILL.md", "Identity · key + OAuth", "Memory · per user"];
   chips.forEach((t, i) => {
     const y = hy + 0.75 + i * 0.66;
     s2.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: c2 + 0.12, y, w: w2 - 0.24, h: 0.5, rectRadius: 0.06,
@@ -238,17 +244,20 @@ function label(s, text, x, y, w, o = {}) {
       valign: "middle", isTextBox: true, objectName: "harness-chip-" + i + "-text" });
   });
 
-  card(s2, { id: "model", x: c3, y: R1, w: w3, ic: I.gemini, color: C.background1, alt: "Google Gemini", name: "Google Gemini", cap: "direct API · key" });
+  // Column 3: the tool path (Gateway) + its login (Cognito) + KB tool
+  card(s2, { id: "kblambda", x: c3, y: R1, w: w3, aws: A.lambda, name: "KB search Lambda", cap: "Gateway tool" });
   card(s2, { id: "gateway", x: c3, y: R2, w: w3, aws: A.agentcore, name: "AgentCore Gateway", cap: "MCP · CUSTOM_JWT" });
-  card(s2, { id: "cognito", x: c3, y: R3, w: w3, aws: A.cognito, name: "Amazon Cognito", cap: "user + identity pool" });
-  card(s2, { id: "secrets", x: c4, y: R1, w: w4, aws: A.secrets, name: "Secrets Manager", cap: "Jira API token" });
-  card(s2, { id: "jiralambda", x: c4, y: R2, w: w4, aws: A.lambda, name: "Jira Tool Lambda", cap: "env: SECRET_ARN" });
+  card(s2, { id: "cognito", x: c3, y: R3, w: w3, aws: A.cognito, name: "Amazon Cognito", cap: "users + M2M client" });
+  // Column 4: what the tools reach
+  card(s2, { id: "kb", x: c4, y: R1, w: w4, aws: A.bedrock, name: "Bedrock KB", cap: "S3 Vectors" });
+  card(s2, { id: "jiralambda", x: c4, y: R2, w: w4, aws: A.lambda, name: "Jira Tool Lambda", cap: "idempotent" });
   card(s2, { id: "sns", x: c4, y: R3, w: w4, aws: A.sns, name: "SNS topic", cap: "new-ticket alerts" });
+  // Outside AWS (right)
   card(s2, { id: "jira", x: RX, y: R2, w: RW, ic: I.jiraLogo, color: C.text2, alt: "Jira", name: "Jira Cloud", cap: "REST API v3" });
   card(s2, { id: "email", x: RX, y: R3, w: RW, aws: A.email, name: "Email", cap: "IT team subscribers" });
 
-  const lcx = LX + LW / 2, c1x = c1 + w1 / 2, c3x = c3 + w3 / 2, c4x = c4 + w4 / 2;
-  const gap12 = (c1 + w1 + c2) / 2, gap23 = (c2 + w2 + c3) / 2;
+  const lcx = LX + LW / 2, c3x = c3 + w3 / 2, c4x = c4 + w4 / 2;
+  const gap12 = (c1 + w1 + c2) / 2, gap23 = (c2 + w2 + c3) / 2, gap34 = (c3 + w3 + c4) / 2;
   arrow(s2, lcx, R2 + H, lcx, R3, { id: "a1" }); badge(s2, lcx, (R2 + H + R3) / 2, 1);
   // 2: UI <-> Cognito along the bottom track
   arrow(s2, lcx, TRACK, lcx, R3 + H, { id: "a2-up-ui" });
@@ -258,64 +267,61 @@ function label(s, text, x, y, w, o = {}) {
   badge(s2, gap12, TRACK, 2);
   arrow(s2, LX + LW, m(R3), c1, m(R3), { id: "a3" }); badge(s2, (LX + LW + c1) / 2, m(R3), 3);
   arrow(s2, c1 + w1, m(R3), c2, m(R3), { id: "a4" }); badge(s2, gap12, m(R3), 4);
-  arrow(s2, c1 + w1, m(R1), c2, m(R1), { id: "a5" }); badge(s2, gap12, m(R1), 5);
-  arrow(s2, c2, m(R2), c1 + w1, m(R2), { id: "a6" }); badge(s2, gap12, m(R2), 6);
-  arrow(s2, c2 + w2, m(R1), c3, m(R1), { id: "a7" }); badge(s2, gap23, m(R1), 7);
-  arrow(s2, c2 + w2, m(R3), c3, m(R3), { id: "a8" }); badge(s2, gap23, m(R3), 8);
-  arrow(s2, c2 + w2, m(R2), c3, m(R2), { id: "a9" }); badge(s2, gap23, m(R2), 9);
-  arrow(s2, c3 + w3, m(R2), c4, m(R2), { id: "a10" }); badge(s2, (c3 + w3 + c4) / 2, m(R2), 10);
-  arrow(s2, c4 + w4, m(R2), RX, m(R2), { id: "a11" }); badge(s2, (c4 + w4 + RX) / 2, m(R2), 11);
-  arrow(s2, c4x, R2 + H, c4x, R3, { id: "a12" }); badge(s2, c4x, (R2 + H + R3) / 2, 12);
+  arrow(s2, c2, m(R2), c1 + w1, m(R2), { id: "a5" }); badge(s2, gap12, m(R2), 5);           // skill
+  arrow(s2, c2, m(R1), LX + LW, m(R1), { id: "a6" }); badge(s2, gap12, m(R1), 6);           // Gemini
+  arrow(s2, c2 + w2, m(R3), c3, m(R3), { id: "a7" }); badge(s2, gap23, m(R3), 7);           // M2M token
+  arrow(s2, c2 + w2, m(R2), c3, m(R2), { id: "a8" }); badge(s2, gap23, m(R2), 8);           // call Gateway
+  arrow(s2, c3x, R2, c3x, R1 + H, { id: "a9" }); badge(s2, c3x, (R1 + H + R2) / 2, 9);      // KB tool
+  arrow(s2, c3 + w3, m(R1), c4, m(R1), { id: "a9-kb" });
+  arrow(s2, c3 + w3, m(R2), c4, m(R2), { id: "a10" }); badge(s2, gap34, m(R2), 10);         // Jira tool
+  arrow(s2, c4 + w4, m(R2), RX, m(R2), { id: "a10-jira" });
+  arrow(s2, c4x, R2 + H, c4x, R3, { id: "a11" }); badge(s2, c4x, (R2 + H + R3) / 2, 11);    // notify
   arrow(s2, c4 + w4, m(R3), RX, m(R3), { id: "a-sns-email" });
-  // background flows
-  arrow(s2, c1x, R1 + H, c1x, R2, { dash: true, id: "a-ingest" });
-  label(s2, "ingest", c1x + 0.1, (R1 + H + R2) / 2 - 0.14, 0.7, { id: "ingest-label" });
-  arrow(s2, c4x, R1 + H, c4x, R2, { dash: true, id: "a-token" });
-  label(s2, "read token", c4x + 0.1, (R1 + H + R2) / 2 - 0.14, 0.75, { id: "token-label" });
   arrow(s2, c3x, R3, c3x, R2 + H, { dash: true, id: "a-jwks" });
   label(s2, "verify JWT", c3x + 0.1, (R2 + H + R3) / 2 - 0.14, 0.75, { id: "jwks-label" });
 
-  const strip = [[A.iam, "IAM · least privilege", true], [A.secrets, "Write-only secrets", true],
-    [A.cloudwatch, "CloudWatch · logs", true], [I.tags, "default_tags", false]];
+  const strip = [[A.iam, "IAM · least privilege", true], [A.secrets, "Secrets · Jira token", true],
+    [I.s3, "DynamoDB · idempotency", false], [A.cloudwatch, "CloudWatch · logs", true]];
   strip.forEach(([ic, t, official], i) => {
-    const x = c1 + i * 2.05, y = 6.38, w = 1.9;
+    const x = c1 + i * 2.08, y = 6.38, w = 1.98;
     s2.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y, w, h: 0.42, rectRadius: 0.06, fill: { color: C.background1 },
       line: { color: C.text2, width: 0.75, transparency: 70 }, objectName: "strip-" + i });
     if (official) {
       s2.addImage({ data: ic, x: x + 0.07, y: y + 0.06, w: 0.3, h: 0.3, objectName: "strip-" + i + "-icon", altText: t });
     } else {
       s2.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: x + 0.07, y: y + 0.06, w: 0.3, h: 0.3, rectRadius: 0.03,
-        fill: { color: CAT.terraform }, line: { type: "none" }, objectName: "strip-" + i + "-dot" });
+        fill: { color: CAT.storage }, line: { type: "none" }, objectName: "strip-" + i + "-dot" });
       s2.addImage({ data: ic, x: x + 0.14, y: y + 0.13, w: 0.16, h: 0.16, objectName: "strip-" + i + "-icon",
         altText: t });
     }
     s2.addText(t, { x: x + 0.45, y, w: w - 0.5, h: 0.42, fontSize: 10, color: C.text1, margin: 0,
       valign: "middle", isTextBox: true, objectName: "strip-" + i + "-text" });
   });
-  s2.addNotes("Solid arrows are calls in one chat turn, numbered 1-12 (see next slide). Cognito does two jobs: employees " +
-    "sign in through the user pool and get temporary invoke-only AWS credentials from the identity pool (step 2), and the " +
-    "harness gets a machine-to-machine token that the Gateway's CUSTOM_JWT authorizer verifies (steps 8-9). Dashed arrows " +
-    "run in the background: KB ingestion, the Jira Lambda reading its token, and the Gateway verifying JWTs against Cognito.");
+  s2.addNotes("Solid arrows are calls in one chat turn, numbered 1-11 (see next slide). Gemini and Jira are outside AWS. " +
+    "Every tool call goes through the AgentCore Gateway: the knowledge base is reached via the KB search Lambda (9), " +
+    "tickets via the Jira Tool Lambda (10). Cognito does two jobs: employee sign-in with invoke-only credentials (2), and " +
+    "the M2M token the Gateway verifies (7-8). The Invoke Lambda ties each session to the signed-in user, and the Jira " +
+    "Lambda uses a DynamoDB idempotency key so one request never creates two tickets. KB indexing (S3 kb/ -> S3 Vectors) " +
+    "is started manually.");
 
   // ======================= Slide 3: Request flow =======================
   const s3 = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Architecture" });
   s3.addText("One chat turn, step by step", { placeholder: "title" });
   const steps = [
     ["Ask", "Employee opens the Streamlit UI.", CAT.external],
-    ["Sign in", "Cognito user pool login; the identity pool swaps the ID token for temporary AWS credentials.", CAT.security],
-    ["Call the backend", "UI invokes the Invoke Lambda with those credentials (invoke-only role).", CAT.compute],
-    ["Start the agent", "Lambda calls invoke_harness; HARNESS_ARN is a Terraform-set env var.", CAT.compute],
+    ["Sign in", "Cognito login; the identity pool swaps the ID token for invoke-only AWS credentials.", CAT.security],
+    ["Call the backend", "UI invokes the Invoke Lambda with the message and the user's access token.", CAT.compute],
+    ["Start the agent", "Lambda checks the token, binds the session to that user, calls invoke_harness.", CAT.compute],
     ["Load the skill", "Harness reads SKILL.md from s3://…/skills/.", CAT.storage],
-    ["Search the KB", "search_knowledge_base (Gateway → KB Lambda) retrieves steps from s3://…/kb/.", CAT.ai],
-    ["Reason", "Gemini (direct API, key from AgentCore Identity) plans the reply.", CAT.ai],
+    ["Reason", "Gemini (outside AWS, key from AgentCore Identity) plans the reply.", CAT.ai],
     ["Get a tool token", "Harness gets an M2M access token from Cognito (client credentials).", CAT.security],
-    ["Call the tool", "Harness calls create_jira_ticket on the Gateway, which verifies the JWT.", CAT.ai],
-    ["Invoke the Lambda", "Gateway invokes the Jira Tool Lambda using its own IAM role.", CAT.compute],
-    ["Create the ticket", "Lambda reads its token from Secrets Manager and calls Jira.", CAT.security],
+    ["Call the Gateway", "Every tool call goes to the Gateway, which verifies the JWT.", CAT.ai],
+    ["Search the KB", "search_knowledge_base → KB search Lambda → Bedrock KB (S3 Vectors).", CAT.ai],
+    ["Create the ticket", "create_jira_ticket → Jira Lambda: idempotency key in DynamoDB, then Jira.", CAT.security],
     ["Notify", "Lambda publishes to SNS; the issue key flows back to the UI.", CAT.integration],
   ];
   steps.forEach(([t, d, col], i) => {
-    const colIdx = i < 6 ? 0 : 1, row = i % 6;
+    const colIdx = i < 6 ? 0 : 1, row = i % 6; // 6 left, 5 right
     const x = 0.5 + colIdx * 6.3, y = 1.3 + row * 0.92;
     s3.addShape(pres.shapes.OVAL, { x, y: y + 0.04, w: 0.55, h: 0.55, fill: { color: col }, line: { type: "none" },
       objectName: "flow-" + (i + 1) + "-dot" });
@@ -326,9 +332,9 @@ function label(s, text, x, y, w, o = {}) {
     s3.addText(d, { x: x + 0.75, y: y + 0.34, w: 5.25, h: 0.52, fontSize: 14, color: C.text2, margin: 0,
       valign: "top", isTextBox: true, objectName: "flow-" + (i + 1) + "-desc" });
   });
-  s3.addNotes("Numbers match the badges on the runtime map. Steps 5 and 6 may happen in either order or repeat; " +
-    "the harness decides. The M2M token in step 8 is cached by AgentCore Identity until it expires. If Jira fails, " +
-    "the Lambda returns an error and the agent reports it without inventing a key.");
+  s3.addNotes("Numbers match the badges on the runtime map. Steps 5-10 may repeat or change order; the harness " +
+    "decides which tools to call. The M2M token in step 7 is cached by AgentCore Identity until it expires. If Jira " +
+    "fails, the Lambda frees the idempotency key and returns an error; the agent reports it without inventing a key.");
 
   // ======================= Slide 4: Terraform map =======================
   pres.addSection({ title: "Infrastructure as code" });
@@ -362,14 +368,14 @@ function label(s, text, x, y, w, o = {}) {
     objectName: "inputs-card" });
   label(s4, "Inputs", mx + 0.2, 1.45, mw - 0.4, { bold: true, color: C.text1, size: 13, h: 0.32, id: "inputs-title" });
   s4.addText([
-    { text: "terraform.tfvars", options: { bold: true, color: C.text1 } },
-    { text: " · names, Gemini, Jira", options: { breakLine: true } },
+    { text: "TF_VAR_* / tfvars", options: { bold: true, color: C.text1 } },
+    { text: " · from GitHub", options: { breakLine: true } },
     { text: "data sources", options: { bold: true, color: C.text1 } },
     { text: " · account, region", options: { breakLine: true } },
     { text: "API keys", options: { bold: true, color: C.text1 } },
     { text: " · write-only, not in state", options: { breakLine: true } },
     { text: "backend.hcl", options: { bold: true, color: C.text1 } },
-    { text: " · state bucket name" },
+    { text: " · written by bootstrap" },
   ], { x: mx + 0.2, y: 1.82, w: mw - 0.3, h: 1.38, fontSize: 11, color: C.text2, margin: 0, valign: "top",
     paraSpaceAfter: 3, isTextBox: true, objectName: "inputs-text" });
 
@@ -409,6 +415,7 @@ function label(s, text, x, y, w, o = {}) {
     ["gateway", "Gateway + 2 Lambda targets", A.agentcore],
     ["harness", "Harness · Gemini · Identity", A.agentcore],
     ["notifications", "SNS topic + email sub", A.sns],
+    ["ticket_dedup", "DynamoDB idempotency table", A.param],
     ["outputs.tf (root)", "ui_config.json · commands", A.param],
   ];
   mods.forEach(([n, c, ic], i) => {
@@ -418,6 +425,113 @@ function label(s, text, x, y, w, o = {}) {
   s4.addNotes("Source files are read straight from AI_Harness_Code with file(), fileset() and archive_file, so editing " +
     "SKILL.md or a KB PDF and running apply re-uploads it (etag = filemd5) ; then run terraform output kb_sync_command to re-index. " +
     "Account, region and partition come from data sources; the Jira token and Gemini key are write-only, so they never enter state.");
+
+  // ======================= Slide 5: CI/CD =======================
+  pres.addSection({ title: "Delivery" });
+  const s5 = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Delivery" });
+  s5.addText("CI/CD: GitHub Actions to AWS with no stored keys", { placeholder: "title" });
+
+  function iconTile(s, ic, x, y, d, color, id, alt) {
+    s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y, w: d, h: d, rectRadius: 0.06, fill: { color },
+      line: { type: "none" }, objectName: id + "-icon-bg" });
+    const p = d * 0.24;
+    s.addImage({ data: ic, x: x + p, y: y + p, w: d - 2 * p, h: d - 2 * p, objectName: id + "-icon", altText: alt });
+  }
+
+  const stages = [
+    ["Trigger", "Push or pull request to main, or Run workflow", "push · PR · manual", I.branch, CAT.external],
+    ["check", "fmt · validate · pytest · JSON syntax. No AWS access", "every push + PR", I.check, CAT.compute],
+    ["plan", "State bucket ready → init → plan, saved to S3", "push / PR to main", I.plan, CAT.terraform],
+    ["Approval", "GitHub environment dev, required reviewer", "apply / destroy only", I.approve, CAT.security],
+    ["apply", "Applies exactly the saved plan; log stored next to it", "manual", I.play, CAT.ai],
+  ];
+  const SW = 2.15, SG = 0.37, SX = 0.5, SY = 1.35, SH = 2.2;
+  stages.forEach(([t, d, tag, ic, col], i) => {
+    const x = SX + i * (SW + SG), id = "stage-" + i;
+    s5.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y: SY, w: SW, h: SH, rectRadius: 0.08,
+      fill: { color: C.background1 }, line: { color: C.text2, width: 0.75, transparency: 70 }, shadow: shadow(),
+      objectName: id + "-card" });
+    iconTile(s5, ic, x + 0.18, SY + 0.18, 0.5, col, id, t);
+    s5.addText(t, { x: x + 0.8, y: SY + 0.18, w: SW - 0.9, h: 0.5, fontSize: 16, bold: true, color: C.text1,
+      margin: 0, valign: "middle", isTextBox: true, objectName: id + "-title" });
+    s5.addText(d, { x: x + 0.18, y: SY + 0.82, w: SW - 0.32, h: 0.95, fontSize: 13, color: C.text2, margin: 0,
+      valign: "top", isTextBox: true, objectName: id + "-desc" });
+    s5.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: x + 0.18, y: SY + SH - 0.5, w: SW - 0.36, h: 0.32,
+      rectRadius: 0.05, fill: { color: C.background2 }, line: { type: "none" }, objectName: id + "-tag" });
+    s5.addText(tag, { x: x + 0.18, y: SY + SH - 0.5, w: SW - 0.36, h: 0.32, fontSize: 11, color: C.text1,
+      align: "center", valign: "middle", margin: 0, isTextBox: true, objectName: id + "-tag-text" });
+    if (i < stages.length - 1)
+      arrow(s5, x + SW + 0.04, SY + SH / 2, x + SW + SG - 0.04, SY + SH / 2, { id: "stage-arrow-" + i });
+  });
+
+  // Bottom left: keyless login
+  const PY = 4.0, PH = 2.85;
+  panel(s5, 0.5, PY, 6.1, PH, "Keyless AWS login (GitHub OIDC)", "oidc-panel");
+  const hops = [["GitHub job", "OIDC token", I.github, C.text1, false], ["AWS STS", "temp. credentials", A.iam, null, true],
+    ["Deploy role", "it-helpdesk-github-deploy", A.iam, null, true]];
+  hops.forEach(([n, c, ic, col, aws], i) => {
+    const x = 0.7 + i * 1.98;
+    card(s5, { id: "hop-" + i, x, y: PY + 0.6, w: 1.72, h: 0.85, aws: aws ? ic : undefined, ic, color: col,
+      name: n, cap: c, alt: n });
+    if (i < 2) arrow(s5, x + 1.72 + 0.03, PY + 0.6 + 0.425, x + 1.98 - 0.03, PY + 0.6 + 0.425, { id: "hop-arrow-" + i });
+  });
+  s5.addText([
+    { text: "Trusts only this repository, in environments dev and plan-only", options: { bullet: true, breakLine: true } },
+    { text: "IAM rights limited to it-helpdesk-* roles, policies and buckets", options: { bullet: true } },
+  ], { x: 0.7, y: PY + 1.75, w: 5.75, h: 0.9, fontSize: 14, color: C.text1, margin: 0, valign: "top",
+    paraSpaceAfter: 4, isTextBox: true, objectName: "oidc-bullets" });
+
+  // Bottom right: state + audit trail
+  panel(s5, 6.9, PY, 5.93, PH, "State and audit trail", "state-panel");
+  s5.addImage({ data: A.bucket, x: 7.1, y: PY + 0.62, w: 0.5, h: 0.5, objectName: "audit-icon", altText: "S3 bucket icon" });
+  s5.addText([
+    { text: "it-helpdesk-tfstate-<account>", options: { bold: true, color: C.text1 } },
+    { text: "  created by bootstrap_state.sh", options: { breakLine: true } },
+    { text: "terraform.tfstate", options: { bold: true, color: C.text1 } },
+    { text: "  versioned · native lock file", options: { breakLine: true } },
+    { text: "plans/<time>_run<id>_<action>/", options: { bold: true, color: C.text1 } },
+    { text: "  tfplan · plan.txt · info.txt · apply.txt", options: { breakLine: true } },
+    { text: "concurrency", options: { bold: true, color: C.text1 } },
+    { text: "  one Terraform job at a time" },
+  ], { x: 7.75, y: PY + 0.6, w: 4.95, h: 2.0, fontSize: 14, color: C.text2, margin: 0, valign: "top",
+    paraSpaceAfter: 5, isTextBox: true, objectName: "audit-text" });
+  s5.addNotes("Pushes and pull requests never change AWS: they run check, and plan for main. apply and destroy are " +
+    "started by hand from the Actions tab, wait for a reviewer in the GitHub environment dev, and apply exactly the plan " +
+    "that was saved to S3 (destroy also needs the word destroy typed in). The workflow logs in through GitHub OIDC, so no " +
+    "AWS keys are stored in GitHub; the role is created once from infra/github_oidc.");
+
+  // ======================= Slide 6: Design decisions =======================
+  const s6 = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Delivery" });
+  s6.addText("Security and reliability decisions", { placeholder: "title" });
+  const decisions = [
+    ["Tools behind one Gateway", "The harness calls tools over MCP with a Cognito M2M token; the Gateway verifies the JWT.",
+      A.agentcore, true],
+    ["Chats bound to the user", "Cognito names the token's owner; session = user sub + conversation ID. A leaked ID opens nothing.",
+      A.cognito, true],
+    ["No duplicate tickets", "Conditional write of the ticket hash to DynamoDB before Jira; a retry returns the first ticket.",
+      I.s3, false, CAT.storage],
+    ["Secrets never in state", "Gemini key and Jira token are write-only, kept in AgentCore Identity and Secrets Manager.",
+      A.secrets, true],
+    ["Keyless, gated delivery", "OIDC role, no stored AWS keys; apply and destroy are manual, approved, and use the saved plan.",
+      I.github, false, C.text1],
+    ["Tested before every deploy", "pytest covers validation, user-bound sessions, errors and idempotency, with AWS and Jira mocked.",
+      I.vial, false, CAT.compute],
+  ];
+  const DW = 3.86, DH = 2.55, DGX = 0.37, DGY = 0.35;
+  decisions.forEach(([t, d, ic, aws, col], i) => {
+    const x = 0.5 + (i % 3) * (DW + DGX), y = 1.35 + Math.floor(i / 3) * (DH + DGY), id = "dec-" + i;
+    s6.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y, w: DW, h: DH, rectRadius: 0.08, fill: { color: C.background2 },
+      line: { type: "none" }, objectName: id + "-card" });
+    if (aws) s6.addImage({ data: ic, x: x + 0.25, y: y + 0.25, w: 0.6, h: 0.6, objectName: id + "-icon", altText: t });
+    else iconTile(s6, ic, x + 0.25, y + 0.25, 0.6, col, id, t);
+    s6.addText(t, { x: x + 0.25, y: y + 1.0, w: DW - 0.5, h: 0.42, fontSize: 17, bold: true, color: C.text1,
+      margin: 0, valign: "middle", isTextBox: true, objectName: id + "-title" });
+    s6.addText(d, { x: x + 0.25, y: y + 1.45, w: DW - 0.5, h: 0.95, fontSize: 14, color: C.text2, margin: 0,
+      valign: "top", isTextBox: true, objectName: id + "-desc" });
+  });
+  s6.addNotes("These are the choices that make the agent safe to hand to employees. Ticket idempotency keys expire " +
+    "through a DynamoDB TTL, and if Jira fails the Lambda frees the key so a retry can try again. All IAM roles are " +
+    "least privilege; every Lambda gets ARNs and IDs through environment variables set by Terraform.");
 
   await pres.writeFile({ fileName: OUT });
   await applyTheme(OUT, THEME);

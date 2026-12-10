@@ -1,5 +1,5 @@
 # All the inputs. Set them in terraform.tfvars (see terraform.tfvars.example
-# and VALUES_TO_PROVIDE.txt in the project root).
+# and SETUP.md in the project root).
 
 # --- General -----------------------------------------------------------------
 
@@ -38,9 +38,9 @@ variable "environment" {
 # (The knowledge base still uses a Bedrock embedding model, below.)
 
 variable "gemini_model_id" {
-  description = "Gemini model the agent uses, e.g. gemini-3.8-flash. See the model list in Google AI Studio."
+  description = "Gemini model the agent uses, e.g. gemini-2.5-flash. See the model list in Google AI Studio."
   type        = string
-  default     = "gemini-3.8-flash"
+  default     = "gemini-2.5-flash"
 }
 
 variable "gemini_api_key" {

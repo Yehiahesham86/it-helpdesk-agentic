@@ -21,6 +21,7 @@ Jira settings live in Secrets Manager.
 | File | What it creates |
 |---|---|
 | `bootstrap/bootstrap_state.sh` | Creates the state bucket if missing (name from your account ID), turns on versioning + encryption, writes `backend.hcl`. Safe to run every time; CI runs it on every job |
+| `github_oidc/` | One-time stack: GitHub OIDC provider + deploy role for GitHub Actions (no stored AWS keys) |
 | `providers.tf` | Provider versions, S3 backend, default tags |
 | `variables.tf` | All inputs (you set them in `terraform.tfvars`) |
 | `locals.tf` | Account, region and resource-name prefix |
@@ -35,6 +36,7 @@ Modules (`modules/<name>/`, each with `main.tf`, `variables.tf`, `outputs.tf`):
 | `knowledge_base` | S3 Vectors index + Bedrock Knowledge Base + S3 data source |
 | `jira_secret` | Jira secret in Secrets Manager (write-only, not in state) |
 | `notifications` | New-ticket SNS topic + optional email subscription |
+| `ticket_dedup` | DynamoDB idempotency table: the same ticket is never created twice |
 | `lambda_function` | One Python Lambda + its role + log group (used 3 times: Invoke, Jira tool, KB search) |
 | `cognito` | User pool, UI sign-in, identity pool, M2M client for the Gateway |
 | `gateway` | AgentCore Gateway + one target per tool Lambda |
@@ -45,7 +47,7 @@ Modules (`modules/<name>/`, each with `main.tf`, `variables.tf`, `outputs.tf`):
 * Terraform **1.11 or newer** and the AWS CLI, signed in (`aws configure` or `aws sso login`).
 * In the Bedrock console, **enable model access** for *Titan Text Embeddings V2* (used to index the KB). The chat model is Gemini, so no Bedrock chat model is needed.
 * A Gemini API key from Google AI Studio.
-* Fill in `terraform.tfvars`. See `VALUES_TO_PROVIDE.txt` in the project root.
+* Fill in `terraform.tfvars`. See `SETUP.md` in the project root.
 
 ## Deploy
 
@@ -119,31 +121,30 @@ if you are finished with the project.
 * **Secrets in state.** The Jira token and the Gemini key are write-only, so they are not in state. The Cognito M2M client
   secret is in state, because Cognito returns it as a normal attribute. The state bucket is
   private and encrypted, so keep access to it limited.
-* **Passwords in shell history.** `create_user_commands` sets a permanent password on the command line. That's fine for dev. For real users, use `--temporary-password` and let them change it.
+* **New users.** `create_user_commands` sets a permanent password on the command line (fine for dev). For real users, create them with a temporary password instead (Cognito console → Users → Create user, or `admin-create-user --temporary-password ...`). On first sign-in the app shows a *Set your password* page where they choose their own.
 * **Costs.** Gemini usage is billed by Google on your API key. On AWS it is mostly pay-per-use (Lambda, Bedrock tokens, S3 Vectors, AgentCore). There are no
   always-on servers.
 
 ## CI/CD (GitHub Actions)
 
-`.github/workflows/terraform.yml` runs three jobs:
+`.github/workflows/terraform.yml`. Automatic runs never change AWS:
 
 | Trigger | Job | What it does |
 |---|---|---|
-| Every push / PR | `check` | `terraform fmt -check`, `terraform validate`, Python and JSON syntax. Needs no AWS access |
-| PR to `main` | `plan` | `terraform plan` against the real state; the summary appears on the run page |
-| Push to `main` | `apply` | Waits for approval in the `dev` environment, then `terraform apply` |
+| Every push / PR | `check` | `terraform fmt -check`, `terraform validate`, unit tests (`tests/`, AWS mocked), JSON syntax |
+| Push / PR to `main` | `plan` | `terraform plan` against the real state; summary on the run page |
 
-**Run by hand:** Actions → *terraform* → **Run workflow** → choose `action`:
+**Changing AWS is manual:** Actions → *terraform* → **Run workflow** → choose `action`:
 
 | Action | What it does |
 |---|---|
 | `plan` | Shows what would change |
-| `apply` | Deploys (waits for approval) |
+| `apply` | Plans, then applies exactly that saved plan (waits for approval in `dev`) |
 | `check` | Only the checks, no AWS |
 | `destroy` | Deletes everything. Type `destroy` in the *confirm* box; waits for approval. The state bucket and its history are kept |
 
-* **AWS login:** an IAM user's access key, stored as the GitHub secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Use a dedicated user, never root keys, and rotate the key from time to time.
-* **Values:** `terraform.tfvars` is never committed, so CI passes the same values as `TF_VAR_*` from GitHub variables and secrets. The list is in `VALUES_TO_PROVIDE.txt`, section CI/CD.
+* **AWS login: GitHub OIDC.** The job gets a short-lived token from GitHub and swaps it for temporary credentials of the role created by `github_oidc/` (`AWS_ROLE_ARN` variable). No AWS key is stored in GitHub. The role trusts only this repository's jobs in the `dev` and `plan-only` environments, and its IAM rights are limited to `it-helpdesk-*` roles and policies.
+* **Values:** `terraform.tfvars` is never committed, so CI passes the same values as `TF_VAR_*` from GitHub variables and secrets. The list is in `SETUP.md`.
 * **State bucket:** created automatically on the first run (`it-helpdesk-tfstate-<account-id>`); no bucket name to configure.
 * **History:** S3 versioning keeps every old version of `terraform.tfstate`. Every run also saves its plan in `it-helpdesk/dev/plans/<time>_run<id>_<action>/`: `tfplan` (the exact plan that was applied), `plan.txt` (readable), `info.txt` (commit, branch, who, link to the run) and `apply.txt` (apply output).
 * **Restore an old state:** S3 console → state bucket → `terraform.tfstate` → *Show versions* → download the version you need.

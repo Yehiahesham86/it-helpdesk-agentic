@@ -15,6 +15,13 @@ settings (region, Cognito IDs, Lambda name) from `ui_config.json` next to this f
 
 Create your login with the two commands from `terraform output create_user_commands`.
 
+## Quick start
+Double-click `run_ui.bat` (or run it from a terminal in this folder). It does
+steps 1-4 below for you: creates `.venv`, installs the requirements, creates
+`ui_config.json` if it is missing, and starts the app.
+
+## Manual steps (what run_ui.bat does)
+
 ## 1. Create a virtual environment
 python -m venv .venv
 

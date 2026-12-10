@@ -7,6 +7,7 @@
 #   knowledge_base  Bedrock KB (S3 Vectors) over s3://.../kb/
 #   jira_secret     Jira settings + token in Secrets Manager
 #   notifications   SNS topic for new tickets
+#   ticket_dedup    DynamoDB idempotency table (no duplicate tickets)
 #   *_lambda        the three Lambda functions (module lambda_function)
 #   cognito         employee sign-in + M2M login for the agent
 #   gateway         AgentCore Gateway exposing the two tool Lambdas
@@ -49,6 +50,11 @@ module "notifications" {
   alert_email = var.alert_email
 }
 
+module "ticket_dedup" {
+  source = "./modules/ticket_dedup"
+  name   = local.name
+}
+
 # --- Lambda functions -------------------------------------------------------------
 # Each gets ONLY the permissions it needs, and receives ARNs/IDs through
 # environment variables (nothing hardcoded in the code).
@@ -63,6 +69,7 @@ module "jira_lambda" {
   environment = {
     JIRA_SECRET_ARN = module.jira_secret.arn
     SNS_TOPIC_ARN   = module.notifications.topic_arn
+    DEDUP_TABLE     = module.ticket_dedup.table_name
   }
 
   policy_json = jsonencode({
@@ -77,6 +84,11 @@ module "jira_lambda" {
         Effect   = "Allow"
         Action   = ["sns:Publish"]
         Resource = module.notifications.topic_arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]
+        Resource = module.ticket_dedup.table_arn
       },
     ]
   })

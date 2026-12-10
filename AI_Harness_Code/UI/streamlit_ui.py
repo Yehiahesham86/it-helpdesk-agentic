@@ -6,9 +6,11 @@ sends each message to the Invoke Lambda and shows the reply. All agent logic
 runs in AWS.
 
 Sign-in flow (no AWS keys needed on the laptop):
-  1. Email + password  -> Cognito user pool   -> ID token
+  1. Email + password  -> Cognito user pool   -> ID token + access token
   2. ID token          -> Cognito identity pool -> temporary AWS credentials
   3. Those credentials can ONLY invoke the Invoke Lambda.
+  4. Each message carries the access token; the Lambda asks Cognito who the
+     user is and ties the chat session to that user.
 
 Settings (region, pool IDs, Lambda name) are read from ui_config.json, which
 `terraform apply` writes next to this file. Nothing is hardcoded here.
@@ -172,23 +174,50 @@ cognito_idp = boto3.client("cognito-idp", region_name=REGION, config=_unsigned)
 cognito_identity = boto3.client("cognito-identity", region_name=REGION, config=_unsigned)
 
 
+def signed_in_session(tokens: dict) -> dict:
+    """Cognito tokens -> what the app keeps: AWS credentials + the access token."""
+    logins = {f"cognito-idp.{REGION}.amazonaws.com/{CFG['user_pool_id']}": tokens["IdToken"]}
+    identity_id = cognito_identity.get_id(IdentityPoolId=CFG["identity_pool_id"], Logins=logins)["IdentityId"]
+    creds = cognito_identity.get_credentials_for_identity(IdentityId=identity_id, Logins=logins)["Credentials"]
+    # The access token proves to the Invoke Lambda who the user is.
+    return {"aws_creds": creds, "access_token": tokens["AccessToken"]}
+
+
 def sign_in(email: str, password: str):
-    """Return temporary AWS credentials for this employee, or raise ClientError."""
-    # 1. Email + password -> ID token.
+    """Email + password -> Cognito answer.
+
+    Returns ("ok", session) when signed in, or ("new_password", challenge)
+    the first time, when Cognito asks the user to choose their own password.
+    Raises ClientError for a wrong email/password.
+    """
     auth = cognito_idp.initiate_auth(
         AuthFlow="USER_PASSWORD_AUTH",
         ClientId=CFG["user_pool_client_id"],
         AuthParameters={"USERNAME": email, "PASSWORD": password},
     )
-    if "AuthenticationResult" not in auth:
-        # e.g. NEW_PASSWORD_REQUIRED - the admin should set a permanent password (see README).
-        raise RuntimeError(f"Sign-in needs an extra step ({auth.get('ChallengeName')}). Ask IT to reset your password.")
-    id_token = auth["AuthenticationResult"]["IdToken"]
+    if "AuthenticationResult" in auth:
+        return "ok", signed_in_session(auth["AuthenticationResult"])
 
-    # 2. ID token -> temporary AWS credentials from the identity pool.
-    logins = {f"cognito-idp.{REGION}.amazonaws.com/{CFG['user_pool_id']}": id_token}
-    identity_id = cognito_identity.get_id(IdentityPoolId=CFG["identity_pool_id"], Logins=logins)["IdentityId"]
-    return cognito_identity.get_credentials_for_identity(IdentityId=identity_id, Logins=logins)["Credentials"]
+    if auth.get("ChallengeName") == "NEW_PASSWORD_REQUIRED":
+        return "new_password", {
+            "session": auth["Session"],  # valid for about 3 minutes
+            # Cognito's own user name (the pool signs in by email, but the
+            # challenge must be answered with the internal user name).
+            "username": auth["ChallengeParameters"].get("USER_ID_FOR_SRP", email),
+        }
+
+    raise RuntimeError(f"Sign-in needs a step this app does not support ({auth.get('ChallengeName')}). Ask IT for help.")
+
+
+def set_new_password(challenge: dict, new_password: str):
+    """Answer the first-sign-in challenge with the user's new password -> signed-in session."""
+    auth = cognito_idp.respond_to_auth_challenge(
+        ClientId=CFG["user_pool_client_id"],
+        ChallengeName="NEW_PASSWORD_REQUIRED",
+        Session=challenge["session"],
+        ChallengeResponses={"USERNAME": challenge["username"], "NEW_PASSWORD": new_password},
+    )
+    return signed_in_session(auth["AuthenticationResult"])
 
 
 def signed_in() -> bool:
@@ -207,7 +236,8 @@ def lambda_client():
         aws_secret_access_key=creds["SecretKey"],
         aws_session_token=creds["SessionToken"],
         # Agent replies can take a while; don't cut them off at the 60s default,
-        # and don't retry (a retry would run the agent twice -> duplicate tickets).
+        # and don't retry: a retry would run the whole agent turn twice (slow and
+        # costly). Duplicate tickets are blocked anyway by the Jira tool's idempotency key.
         config=Config(read_timeout=300, connect_timeout=10, retries={"max_attempts": 0}),
     )
 
@@ -228,8 +258,12 @@ def show_sign_in_page():
         password = st.text_input("Password", type="password")
         if st.form_submit_button("Sign in", width="stretch"):
             try:
-                st.session_state.aws_creds = sign_in(email.strip(), password)
+                result, data = sign_in(email.strip(), password)
                 st.session_state.user_email = email.strip()
+                if result == "ok":
+                    st.session_state.update(data)  # aws_creds + access_token
+                else:
+                    st.session_state.new_password_challenge = data  # show the "set password" page
                 st.rerun()
             except ClientError as e:
                 st.error(e.response["Error"].get("Message", "Sign-in failed."))
@@ -237,20 +271,63 @@ def show_sign_in_page():
                 st.error(str(e))
 
 
+def show_new_password_page():
+    """First sign-in: the employee replaces the temporary password from IT."""
+    st.markdown(
+        """
+        <div class="hero"><div class="logo">AC</div><div>
+          <div class="kick">Amazon Cognito · first sign-in</div>
+          <h1>🔑 Set your password</h1>
+          <div class="sub">Replace the temporary password you got from IT.</div>
+        </div></div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.caption("At least 12 characters, with an uppercase letter, a lowercase letter and a number.")
+    with st.form("new_password"):
+        new_password = st.text_input("New password", type="password")
+        repeat = st.text_input("Repeat new password", type="password")
+        if st.form_submit_button("Set password and sign in", width="stretch"):
+            if new_password != repeat:
+                st.error("The two passwords are not the same.")
+            else:
+                try:
+                    st.session_state.update(
+                        set_new_password(st.session_state.new_password_challenge, new_password)
+                    )
+                    del st.session_state.new_password_challenge
+                    st.rerun()
+                except ClientError as e:
+                    code = e.response["Error"].get("Code", "")
+                    if code == "NotAuthorizedException":
+                        # The challenge is only valid for a few minutes.
+                        del st.session_state.new_password_challenge
+                        st.error("This took too long - please sign in again with the temporary password.")
+                    else:  # e.g. InvalidPasswordException: password too weak
+                        st.error(e.response["Error"].get("Message", "Could not set the password."))
+    if st.button("Back to sign in"):
+        del st.session_state.new_password_challenge
+        st.rerun()
+
+
 if not signed_in():
-    show_sign_in_page()
+    if "new_password_challenge" in st.session_state:
+        show_new_password_page()
+    else:
+        show_sign_in_page()
     st.stop()
 
 
 # ---------------------------------------------------------------------------
 # Lambda call (all processing happens there)
 # ---------------------------------------------------------------------------
-def _get_session_id() -> str:
-    """One harness session id per browser session, so the agent remembers
-    earlier turns within this chat. Reset by 'Start new chat'."""
-    if "session_id" not in st.session_state:
-        st.session_state.session_id = "ticket-session-" + uuid.uuid4().hex
-    return st.session_state.session_id
+def _get_conversation_id() -> str:
+    """One id per chat, so the agent remembers earlier turns. Reset by
+    'Start new chat'. The Lambda adds the user's identity in front of it, so
+    it only ever opens this user's own conversations."""
+    if "conversation_id" not in st.session_state:
+        st.session_state.conversation_id = uuid.uuid4().hex
+    return st.session_state.conversation_id
 
 
 def ask_agent(message: str) -> str:
@@ -261,7 +338,8 @@ def ask_agent(message: str) -> str:
             FunctionName=CFG["invoke_function_name"],
             Payload=json.dumps({
                 "message": message,
-                "session_id": _get_session_id(),  # same id across the whole chat
+                "conversation_id": _get_conversation_id(),  # same id across the whole chat
+                "access_token": st.session_state.access_token,  # who is asking
             }).encode(),
         )
     except ClientError as e:
@@ -270,10 +348,13 @@ def ask_agent(message: str) -> str:
     data = json.loads(resp["Payload"].read() or b"{}")
     if resp.get("FunctionError"):
         return f"⚠️ The Lambda failed: {data.get('errorMessage', data)}"
-    # Keep whatever session id the Lambda used (it echoes it back).
-    if isinstance(data, dict) and data.get("session_id"):
-        st.session_state.session_id = data["session_id"]
-    return data.get("reply", str(data)) if isinstance(data, dict) else str(data)
+    if not isinstance(data, dict):
+        return str(data)
+    if data.get("code") == "unauthorized":
+        return f"⚠️ {data['error']} Click **Sign out** and sign in again."
+    if "error" in data:
+        return f"⚠️ {data['error']}"
+    return data.get("reply", "")
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +403,7 @@ with st.sidebar:
     st.caption(f"Signed in as {st.session_state.get('user_email', '')}")
     if st.button("🔄 Start new chat", width="stretch"):
         st.session_state.messages = []
-        st.session_state.session_id = "ticket-session-" + uuid.uuid4().hex  # fresh harness session
+        st.session_state.conversation_id = uuid.uuid4().hex  # fresh conversation
         st.rerun()
     if st.button("🚪 Sign out", width="stretch"):
         st.session_state.clear()
