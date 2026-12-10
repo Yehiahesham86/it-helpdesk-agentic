@@ -21,6 +21,7 @@ Jira settings live in Secrets Manager.
 | File | What it creates |
 |---|---|
 | `bootstrap/bootstrap_state.sh` | Creates the state bucket if missing (name from your account ID), turns on versioning + encryption, writes `backend.hcl`. Safe to run every time; CI runs it on every job |
+| `scripts/sync_kb.sh` | Re-indexes the knowledge base, retrying when Bedrock throttles (used by CI; works on your laptop too, from `infra/`) |
 | `providers.tf` | Provider versions, S3 backend, default tags |
 | `variables.tf` | All inputs (you set them in `terraform.tfvars`) |
 | `locals.tf` | Account, region and resource-name prefix |

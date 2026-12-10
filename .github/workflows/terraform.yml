@@ -189,11 +189,12 @@ jobs:
           aws s3 cp apply.txt "$RUN_DIR/apply.txt"
 
       # Re-index the KB so new/changed documents in KBDocs/ become searchable.
+      # Retries on Bedrock throttling. If it still fails, the deploy stays
+      # green (with a warning): just run the workflow again with action sync-kb.
       - name: Sync knowledge base
         if: env.ACTION == 'apply'
-        run: |
-          JOB=$(eval "$(terraform output -raw kb_sync_command)" --query ingestionJob.ingestionJobId --output text)
-          echo "Started KB ingestion job: $JOB" | tee -a "$GITHUB_STEP_SUMMARY"
+        continue-on-error: true
+        run: bash scripts/sync_kb.sh
 
   # ---------------------------------------------------------------------------
   sync-kb:
@@ -218,6 +219,4 @@ jobs:
         run: terraform init -input=false -backend-config=backend.hcl
 
       - name: Sync knowledge base
-        run: |
-          JOB=$(eval "$(terraform output -raw kb_sync_command)" --query ingestionJob.ingestionJobId --output text)
-          echo "Started KB ingestion job: $JOB" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/sync_kb.sh
