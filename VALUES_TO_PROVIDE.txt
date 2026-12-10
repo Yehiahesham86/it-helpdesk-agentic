@@ -1,0 +1,119 @@
+VALUES YOU NEED TO PROVIDE
+==========================
+
+Everything else (account ID, region lookups, bucket names, ARNs, Cognito IDs,
+Lambda names) is created or looked up by Terraform. You only set these.
+
+WHERE: all of them go in  infra\terraform.tfvars
+       (already created and partly filled in; a blank template is
+       infra\terraform.tfvars.example). That file is in .gitignore -
+       never commit or share it.
+
+STATUS
+  [done]  Gemini API key and model
+  [done]  Jira site, email, project key
+  [TODO]  Jira API token        (step 2)
+  [check] Gemini model ID       (step 1)
+
+
+REQUIRED
+--------
+
+1. gemini_api_key, gemini_model_id
+   What : The agent's brain is Google Gemini, called directly with your key.
+   Key  : https://aistudio.google.com/apikey  (already filled in).
+          Terraform stores it in AWS AgentCore Identity as write-only, so it
+          is not saved in Terraform state.
+   Model: pre-filled "gemini-3.8-flash". Check that this name appears in the
+          model list in Google AI Studio; use e.g. a "pro" model for higher quality.
+   Change the key later? Edit it, increase gemini_api_key_version by 1, apply.
+
+2. jira_api_token
+   What : API token of the Jira account that creates tickets.
+   How  : https://id.atlassian.com/manage-profile/security/api-tokens
+          > Create API token > copy it.
+   IMPORTANT: the old token was written in plain text in the Lambda code and
+   in jira-tokens.txt. Revoke it on that same page, create a new one, paste the
+   new one here, then delete AI_Harness_Code\Jira_Tool_Lambda_code\jira-tokens.txt.
+   Terraform sends it to AWS Secrets Manager, not to Terraform state.
+
+3. jira_base_url, jira_email, jira_project_key
+   Already filled in from your old code. Change them only if they are wrong.
+
+
+OPTIONAL (defaults are fine)
+----------------------------
+
+4. alert_email        Email that gets a message for every new ticket. "" = none.
+                      AWS sends a confirmation email first: click the link once.
+5. aws_region         Default "us-east-1". Must offer Bedrock AgentCore and
+                      Titan Text Embeddings V2. If you change it, use the same
+                      value in infra\bootstrap (terraform apply -var aws_region=...).
+6. project_name       Default "it-helpdesk". Prefix of every resource name.
+7. environment        Default "dev".
+8. jira_secret_version, gemini_api_key_version, cognito_m2m_credentials_version
+                      Leave at 1. Increase by 1 only when you change that secret.
+
+
+ONE-TIME SETUP IN THE AWS CONSOLE
+---------------------------------
+
+9. Bedrock > Model access: enable "Titan Text Embeddings V2" (amazon.titan-embed-text-v2:0).
+   The knowledge base uses it to index the PDFs. (The chat model is Gemini,
+   so no Claude/Bedrock chat model needs to be enabled.)
+
+10. Your AWS login for running Terraform: "aws configure" or "aws sso login".
+
+
+AFTER "terraform apply" (no typing of IDs needed)
+-------------------------------------------------
+
+11. Employee accounts for the UI:
+    Run the two commands printed by:  terraform output create_user_commands
+    Replace EMPLOYEE_EMAIL and CHOOSE_A_PASSWORD (min 12 chars, upper + lower + number).
+
+12. Load the knowledge base (first time, and whenever you change KBDocs\):
+    Run the command printed by:  terraform output kb_sync_command
+
+The UI settings (region, Cognito IDs, Lambda name) are written automatically
+to AI_Harness_Code\UI\ui_config.json by terraform apply.
+
+
+CI/CD - GITHUB ACTIONS (optional)
+---------------------------------
+Workflow: .github\workflows\terraform.yml
+  every push / PR : fmt + validate + Python/JSON checks
+  PR to main      : terraform plan
+  push to main    : terraform apply (after your approval) + KB re-index
+
+One-time setup:
+
+13. AWS access key for GitHub:
+    AWS console > IAM > Users > Create user (e.g. "github-actions", no console
+    access) > attach policy AdministratorAccess (simple for learning; narrow it
+    for production) > Security credentials > Create access key
+    ("Application running outside AWS") > copy both values.
+    Do NOT use your root account's keys.
+
+14. GitHub repo > Settings > Secrets and variables > Actions
+
+    Tab "Secrets"   (hidden values)
+      AWS_ACCESS_KEY_ID       from step 13
+      AWS_SECRET_ACCESS_KEY   from step 13
+      GEMINI_API_KEY          your Gemini API key
+      JIRA_API_TOKEN          your NEW Jira API token
+
+    Tab "Variables" (plain values)
+      TF_STATE_BUCKET    output state_bucket of infraootstrap
+                         (or "bucket" in infraackend.hcl)
+      JIRA_BASE_URL      e.g. https://your-site.atlassian.net
+      JIRA_EMAIL         Jira account email
+      JIRA_PROJECT_KEY   e.g. SCRUM
+      optional: AWS_REGION (default us-east-1), GEMINI_MODEL_ID, ALERT_EMAIL,
+                JIRA_SECRET_VERSION, GEMINI_API_KEY_VERSION (default 1)
+
+15. GitHub repo > Settings > Environments > New environment "dev"
+    > Required reviewers: add yourself. Every deploy then waits for your OK.
+
+CI and your laptop share the same remote state, so both can run terraform.
+They must use the same values: keep GitHub and terraform.tfvars in sync.

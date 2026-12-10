@@ -1,0 +1,24 @@
+# Copy this file to terraform.tfvars and fill in the values.
+# terraform.tfvars is in .gitignore - never commit it (it holds API keys).
+# Full explanation of every value: VALUES_TO_PROVIDE.txt in the project root.
+
+# --- General (defaults are fine) ---
+aws_region   = "us-east-1"
+project_name = "it-helpdesk"
+environment  = "dev"
+
+# --- AI model: Google Gemini (direct API) (REQUIRED) ---
+gemini_model_id        = "gemini-3.8-flash"
+gemini_api_key         = "PASTE-YOUR-GEMINI-API-KEY"
+gemini_api_key_version = 1 # +1 whenever you change the key
+
+# --- Ticket alerts (optional) ---
+alert_email = ""
+
+# --- Jira (REQUIRED) - stored in AWS Secrets Manager, not in code ---
+jira_base_url    = "https://your-site.atlassian.net"
+jira_email       = "you@example.com"
+jira_project_key = "SCRUM"
+jira_api_token   = "PASTE-YOUR-JIRA-API-TOKEN"
+# Change any Jira value later? Increase this by 1, then terraform apply.
+jira_secret_version = 1

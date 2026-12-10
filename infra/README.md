@@ -1,0 +1,135 @@
+# IT Helpdesk AI Harness — Terraform
+
+This folder deploys the whole architecture in `docs/IT_Helpdesk_AI_Harness_Architecture.pptx`:
+
+```
+Streamlit UI --(Cognito sign-in)--> Invoke Lambda --> AgentCore Harness
+                                                        |- model: Google Gemini (direct API, key in AgentCore Identity)
+                                                        |- system prompt   <- AI_Harness_Code/System_Prompt/System_Prompt.md
+                                                        |- skill SKILL.md  <- s3://<artifacts>/skills/it-ticket/
+                                                        '- Gateway (MCP, Cognito JWT)
+                                                              |- search_knowledge_base -> KB Lambda -> Bedrock KB (S3 Vectors) <- s3://<artifacts>/kb/
+                                                              '- create_jira_ticket    -> Jira Lambda -> Jira (token in Secrets Manager) + SNS email
+```
+
+No value is hardcoded. Account and region are looked up, every name is built from
+`project_name` + `environment`, and every ARN is passed through environment variables.
+Jira settings live in Secrets Manager.
+
+## Files
+
+| File | What it creates |
+|---|---|
+| `bootstrap/main.tf` | S3 bucket for Terraform state (run once) and writes `backend.hcl` |
+| `providers.tf` | Provider versions, S3 backend, default tags |
+| `variables.tf` | All inputs (you set them in `terraform.tfvars`) |
+| `locals.tf` | Account, region and resource-name prefix |
+| `main.tf` | **Wires the modules together**: every module call and what flows between them |
+| `outputs.tf` | Useful outputs, and writes `AI_Harness_Code/UI/ui_config.json` |
+
+Modules (`modules/<name>/`, each with `main.tf`, `variables.tf`, `outputs.tf`):
+
+| Module | What it creates |
+|---|---|
+| `storage` | Artifacts bucket + uploads `KBDocs/` → `kb/` and `skills/` → `skills/it-ticket/` |
+| `knowledge_base` | S3 Vectors index + Bedrock Knowledge Base + S3 data source |
+| `jira_secret` | Jira secret in Secrets Manager (write-only, not in state) |
+| `notifications` | New-ticket SNS topic + optional email subscription |
+| `lambda_function` | One Python Lambda + its role + log group (used 3 times: Invoke, Jira tool, KB search) |
+| `cognito` | User pool, UI sign-in, identity pool, M2M client for the Gateway |
+| `gateway` | AgentCore Gateway + one target per tool Lambda |
+| `harness` | AgentCore Harness (Gemini) + its role + Gemini API-key provider + OAuth provider (Cognito M2M) |
+
+## Before you start
+
+* Terraform **1.11 or newer** and the AWS CLI, signed in (`aws configure` or `aws sso login`).
+* In the Bedrock console, **enable model access** for *Titan Text Embeddings V2* (used to index the KB). The chat model is Gemini, so no Bedrock chat model is needed.
+* A Gemini API key from Google AI Studio.
+* Fill in `terraform.tfvars`. See `VALUES_TO_PROVIDE.txt` in the project root.
+
+## Deploy
+
+```powershell
+# 1. Once per account: state bucket (also writes infra/backend.hcl)
+cd infra/bootstrap
+terraform init
+terraform apply
+
+# 2. Main stack
+cd ..
+terraform init -backend-config=backend.hcl
+terraform plan
+terraform apply
+
+# 3. Index the knowledge-base documents (first time + after changing KBDocs/)
+terraform output -raw kb_sync_command      # copy and run the printed command
+
+# 4. Create an employee login for the UI
+terraform output create_user_commands      # replace EMPLOYEE_EMAIL / CHOOSE_A_PASSWORD and run both lines
+```
+
+If you set `alert_email`, click the confirmation link that AWS SNS sends you.
+
+## Run the UI
+
+```powershell
+cd ../AI_Harness_Code/UI
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+streamlit run streamlit_ui.py
+```
+
+Sign in with the employee email and password you created. The app reads `ui_config.json`,
+which Terraform generated. The laptop needs no AWS keys.
+
+## Everyday changes
+
+| You want to… | Do this |
+|---|---|
+| Change the system prompt | Edit `System_Prompt.md` → `terraform apply` |
+| Change the skill | Edit `skills/SKILL.md` → `terraform apply` (re-uploads to S3) |
+| Add/replace KB documents | Put files in `KBDocs/` → `terraform apply` → run `kb_sync_command` |
+| Change a tool's parameters | Edit its JSON schema (`inline_schema.json` / `tool_schema.json`) → `terraform apply` |
+| Change Lambda code | Edit `lambda_function.py` → `terraform apply` |
+| Change Jira settings or token | Edit `terraform.tfvars`, increase `jira_secret_version` by 1 → `terraform apply`. Running Lambda containers may use the old value for a few minutes |
+| Change the Gemini key | Edit `gemini_api_key`, increase `gemini_api_key_version` by 1 → `terraform apply` |
+| Change the Gemini model | Edit `gemini_model_id` → `terraform apply` |
+| Second environment (prod) | Copy `backend.hcl` to `backend-prod.hcl` with `key = "it-helpdesk/prod/terraform.tfstate"`, set `environment = "prod"` in a `prod.tfvars`, then `terraform init -reconfigure -backend-config=backend-prod.hcl` and `terraform apply -var-file=prod.tfvars`. Note: `ui_config.json` always points at the environment applied last |
+
+## Remove everything
+
+```powershell
+cd infra
+terraform destroy
+```
+
+The state bucket made by `bootstrap/` is protected and stays. Delete it by hand only
+if you are finished with the project.
+
+## Good to know
+
+* **Tool names.** The Gateway exposes the tools as `<target>___<tool>`, e.g.
+  `jira___create_jira_ticket` and `kb___search_knowledge_base`. The system prompt refers to them
+  by their tool name and the model matches them.
+* **Region.** `aws_region` in `terraform.tfvars` and in `bootstrap/` must be the same (both default to `us-east-1`).
+* **Secrets in state.** The Jira token and the Gemini key are write-only, so they are not in state. The Cognito M2M client
+  secret is in state, because Cognito returns it as a normal attribute. The state bucket is
+  private and encrypted, so keep access to it limited.
+* **Passwords in shell history.** `create_user_commands` sets a permanent password on the command line. That's fine for dev. For real users, use `--temporary-password` and let them change it.
+* **Costs.** Gemini usage is billed by Google on your API key. On AWS it is mostly pay-per-use (Lambda, Bedrock tokens, S3 Vectors, AgentCore). There are no
+  always-on servers.
+
+## CI/CD (GitHub Actions)
+
+`.github/workflows/terraform.yml` runs three jobs:
+
+| Trigger | Job | What it does |
+|---|---|---|
+| Every push / PR | `check` | `terraform fmt -check`, `terraform validate`, Python and JSON syntax. Needs no AWS access |
+| PR to `main` | `plan` | `terraform plan` against the real state; the summary appears on the run page |
+| Push to `main` / "Run workflow" | `deploy` | Waits for approval in the `dev` environment, then `terraform apply` and a KB re-index |
+
+* **AWS login:** an IAM user's access key, stored as the GitHub secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Use a dedicated user, never root keys, and rotate the key from time to time.
+* **Values:** `terraform.tfvars` is never committed, so CI passes the same values as `TF_VAR_*` from GitHub variables and secrets. The list is in `VALUES_TO_PROVIDE.txt`, section CI/CD.
+* **State:** CI uses the same S3 state and lock file as your laptop.

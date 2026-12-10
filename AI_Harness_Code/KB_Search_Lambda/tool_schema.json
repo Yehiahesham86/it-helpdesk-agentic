@@ -1,0 +1,22 @@
+[
+  {
+    "name": "search_knowledge_base",
+    "description": "Search the IT Service Desk troubleshooting guide for first-line steps (VPN, Wi-Fi, password/MFA, email, performance, printing, meetings, access, software). Use this before answering or raising a ticket.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "What to look for, in plain words, e.g. 'VPN client times out with certificate error'."
+        },
+        "max_results": {
+          "type": "integer",
+          "description": "How many passages to return (1-10). Default 5."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  }
+]

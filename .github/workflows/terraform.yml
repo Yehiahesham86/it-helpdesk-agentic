@@ -1,0 +1,156 @@
+# CI/CD for the IT Helpdesk AI Harness.
+#
+#   Every push / pull request : check   - fmt, validate, Python + JSON syntax (no AWS needed)
+#   Pull request to main      : plan    - shows what would change in AWS
+#   Push to main (or by hand) : deploy  - terraform apply, then re-index the knowledge base.
+#                                         Waits for approval in the GitHub environment "dev".
+#
+# AWS login uses the access key stored in the GitHub secrets AWS_ACCESS_KEY_ID
+# and AWS_SECRET_ACCESS_KEY. Setup of every variable/secret used below:
+# VALUES_TO_PROVIDE.txt, section "CI/CD".
+
+name: terraform
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: # "Run workflow" button in the Actions tab
+
+# Never run two plans/applies of the same branch at the same time.
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: infra
+
+env:
+  ENVIRONMENT: dev
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+  # Terraform reads TF_VAR_<name> as the value of variable <name>.
+  # These replace infra/terraform.tfvars, which is never committed.
+  TF_VAR_aws_region: ${{ vars.AWS_REGION || 'us-east-1' }}
+  TF_VAR_environment: dev
+  TF_VAR_gemini_model_id: ${{ vars.GEMINI_MODEL_ID || 'gemini-3.8-flash' }}
+  TF_VAR_gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+  TF_VAR_gemini_api_key_version: ${{ vars.GEMINI_API_KEY_VERSION || '1' }}
+  TF_VAR_jira_base_url: ${{ vars.JIRA_BASE_URL }}
+  TF_VAR_jira_email: ${{ vars.JIRA_EMAIL }}
+  TF_VAR_jira_project_key: ${{ vars.JIRA_PROJECT_KEY }}
+  TF_VAR_jira_api_token: ${{ secrets.JIRA_API_TOKEN }}
+  TF_VAR_jira_secret_version: ${{ vars.JIRA_SECRET_VERSION || '1' }}
+  TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.x"
+
+      - name: Terraform format
+        run: terraform fmt -check -recursive
+
+      - name: Terraform validate
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Python and JSON syntax
+        working-directory: AI_Harness_Code
+        run: |
+          python -m py_compile */lambda_function.py UI/streamlit_ui.py
+          for f in Jira_Tool_Lambda_code/inline_schema.json KB_Search_Lambda/tool_schema.json; do
+            python -m json.tool "$f" > /dev/null && echo "ok $f"
+          done
+
+  # ---------------------------------------------------------------------------
+  plan:
+    if: github.event_name == 'pull_request'
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.x"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        run: >-
+          terraform init -input=false
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=it-helpdesk/${{ env.ENVIRONMENT }}/terraform.tfstate"
+          -backend-config="region=${{ env.AWS_REGION }}"
+          -backend-config="encrypt=true"
+          -backend-config="use_lockfile=true"
+
+      - name: Terraform plan
+        run: |
+          terraform plan -input=false -no-color -lock-timeout=5m | tee plan.txt
+          {
+            echo "### Terraform plan"
+            echo '```'
+            grep -E "^Plan:|No changes" plan.txt || echo "see job log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  deploy:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: check
+    runs-on: ubuntu-latest
+    environment: dev # add "Required reviewers" to this environment to approve each deploy
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.x"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        run: >-
+          terraform init -input=false
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=it-helpdesk/${{ env.ENVIRONMENT }}/terraform.tfstate"
+          -backend-config="region=${{ env.AWS_REGION }}"
+          -backend-config="encrypt=true"
+          -backend-config="use_lockfile=true"
+
+      - name: Terraform apply
+        run: terraform apply -input=false -auto-approve -lock-timeout=5m
+
+      # Re-index the KB so new/changed PDFs in KBDocs/ become searchable.
+      - name: Sync knowledge base
+        run: |
+          JOB=$(eval "$(terraform output -raw kb_sync_command)" --query ingestionJob.ingestionJobId --output text)
+          echo "Started KB ingestion job: $JOB" | tee -a "$GITHUB_STEP_SUMMARY"
