@@ -1,9 +1,20 @@
 # CI/CD for the IT Helpdesk AI Harness.
 #
+# Automatic runs:
 #   Every push / pull request : check   - fmt, validate, Python + JSON syntax (no AWS needed)
 #   Pull request to main      : plan    - shows what would change in AWS
-#   Push to main (or by hand) : deploy  - terraform apply, then re-index the knowledge base.
-#                                         Waits for approval in the GitHub environment "dev".
+#   Push to main              : apply   - terraform apply + re-index the knowledge base
+#
+# Manual runs: Actions tab > terraform > "Run workflow" > choose an action:
+#   check    - only the checks (no AWS)
+#   plan     - show what would change
+#   apply    - deploy (terraform apply + re-index the knowledge base)
+#   sync-kb  - only re-index the knowledge base (after changing KBDocs/ files
+#              that were already uploaded)
+#   destroy  - delete EVERYTHING (type "destroy" in the confirm box)
+#
+# apply and destroy wait for approval in the GitHub environment "dev"
+# (if you added yourself as a required reviewer).
 #
 # AWS login uses the access key stored in the GitHub secrets AWS_ACCESS_KEY_ID
 # and AWS_SECRET_ACCESS_KEY. Setup of every variable/secret used below:
@@ -16,11 +27,22 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  workflow_dispatch: # "Run workflow" button in the Actions tab
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to run"
+        type: choice
+        options: [plan, apply, sync-kb, check, destroy]
+        default: plan
+      confirm:
+        description: 'Only for destroy: type "destroy" to confirm'
+        type: string
+        required: false
+        default: ""
 
-# Never run two plans/applies of the same branch at the same time.
+# Never run two Terraform jobs at the same time (they share one state).
 concurrency:
-  group: terraform-${{ github.ref }}
+  group: terraform-dev
   cancel-in-progress: false
 
 permissions:
@@ -33,6 +55,14 @@ defaults:
 env:
   ENVIRONMENT: dev
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+  # Where the Terraform state is (bucket made by infra/bootstrap).
+  BACKEND_ARGS: >-
+    -backend-config=bucket=${{ vars.TF_STATE_BUCKET }}
+    -backend-config=key=it-helpdesk/dev/terraform.tfstate
+    -backend-config=region=${{ vars.AWS_REGION || 'us-east-1' }}
+    -backend-config=encrypt=true
+    -backend-config=use_lockfile=true
 
   # Terraform reads TF_VAR_<name> as the value of variable <name>.
   # These replace infra/terraform.tfvars, which is never committed.
@@ -50,7 +80,9 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # Runs before plan / apply. Skipped for sync-kb and destroy.
   check:
+    if: github.event_name != 'workflow_dispatch' || contains(fromJSON('["check","plan","apply"]'), inputs.action)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -81,17 +113,15 @@ jobs:
 
   # ---------------------------------------------------------------------------
   plan:
-    if: github.event_name == 'pull_request'
     needs: check
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.action == 'plan')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.x"
           terraform_wrapper: false
-
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -99,13 +129,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Terraform init
-        run: >-
-          terraform init -input=false
-          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
-          -backend-config="key=it-helpdesk/${{ env.ENVIRONMENT }}/terraform.tfstate"
-          -backend-config="region=${{ env.AWS_REGION }}"
-          -backend-config="encrypt=true"
-          -backend-config="use_lockfile=true"
+        run: terraform init -input=false $BACKEND_ARGS
 
       - name: Terraform plan
         run: |
@@ -118,19 +142,19 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
-  deploy:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+  apply:
     needs: check
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'workflow_dispatch' && inputs.action == 'apply')
     runs-on: ubuntu-latest
-    environment: dev # add "Required reviewers" to this environment to approve each deploy
+    environment: dev # approval gate
     steps:
       - uses: actions/checkout@v4
-
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.x"
           terraform_wrapper: false
-
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -138,13 +162,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Terraform init
-        run: >-
-          terraform init -input=false
-          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
-          -backend-config="key=it-helpdesk/${{ env.ENVIRONMENT }}/terraform.tfstate"
-          -backend-config="region=${{ env.AWS_REGION }}"
-          -backend-config="encrypt=true"
-          -backend-config="use_lockfile=true"
+        run: terraform init -input=false $BACKEND_ARGS
 
       - name: Terraform apply
         run: terraform apply -input=false -auto-approve -lock-timeout=5m
@@ -154,3 +172,60 @@ jobs:
         run: |
           JOB=$(eval "$(terraform output -raw kb_sync_command)" --query ingestionJob.ingestionJobId --output text)
           echo "Started KB ingestion job: $JOB" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  sync-kb:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'sync-kb'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.x"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform init -input=false $BACKEND_ARGS
+
+      - name: Sync knowledge base
+        run: |
+          JOB=$(eval "$(terraform output -raw kb_sync_command)" --query ingestionJob.ingestionJobId --output text)
+          echo "Started KB ingestion job: $JOB" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  destroy:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy'
+    runs-on: ubuntu-latest
+    environment: dev # approval gate
+    steps:
+      - name: Check confirmation
+        working-directory: .
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "destroy" ]; then
+            echo "::error::Type destroy in the confirm box to delete everything."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.x"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform init -input=false $BACKEND_ARGS
+
+      - name: Terraform destroy
+        run: terraform destroy -input=false -auto-approve -lock-timeout=5m

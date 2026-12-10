@@ -128,7 +128,17 @@ if you are finished with the project.
 |---|---|---|
 | Every push / PR | `check` | `terraform fmt -check`, `terraform validate`, Python and JSON syntax. Needs no AWS access |
 | PR to `main` | `plan` | `terraform plan` against the real state; the summary appears on the run page |
-| Push to `main` / "Run workflow" | `deploy` | Waits for approval in the `dev` environment, then `terraform apply` and a KB re-index |
+| Push to `main` | `apply` | Waits for approval in the `dev` environment, then `terraform apply` and a KB re-index |
+
+**Run by hand:** Actions → *terraform* → **Run workflow** → choose `action`:
+
+| Action | What it does |
+|---|---|
+| `plan` | Shows what would change |
+| `apply` | Deploys and re-indexes the KB (waits for approval) |
+| `sync-kb` | Only re-indexes the knowledge base |
+| `check` | Only the checks, no AWS |
+| `destroy` | Deletes everything. Type `destroy` in the *confirm* box; waits for approval. The state bucket (bootstrap) is kept |
 
 * **AWS login:** an IAM user's access key, stored as the GitHub secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Use a dedicated user, never root keys, and rotate the key from time to time.
 * **Values:** `terraform.tfvars` is never committed, so CI passes the same values as `TF_VAR_*` from GitHub variables and secrets. The list is in `VALUES_TO_PROVIDE.txt`, section CI/CD.

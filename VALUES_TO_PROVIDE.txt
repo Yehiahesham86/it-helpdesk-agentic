@@ -86,6 +86,14 @@ Workflow: .github\workflows\terraform.yml
   PR to main      : terraform plan
   push to main    : terraform apply (after your approval) + KB re-index
 
+  Run by hand: GitHub > Actions > terraform > "Run workflow" > pick an action
+    plan     show what would change
+    apply    deploy + KB re-index           (waits for approval)
+    sync-kb  only re-index the knowledge base
+    check    only fmt/validate/syntax (no AWS)
+    destroy  delete everything - also type "destroy" in the confirm box
+             (waits for approval). The state bucket from bootstrap stays.
+
 One-time setup:
 
 13. AWS access key for GitHub:
