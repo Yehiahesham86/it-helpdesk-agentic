@@ -1,17 +1,27 @@
 # Values printed after "terraform apply" (see them again with "terraform output").
 
-# The Streamlit app reads this file - Terraform writes it for you, so the UI
-# never contains a hardcoded region, ID or ARN.
-resource "local_file" "ui_config" {
-  filename = "${local.code_dir}/UI/ui_config.json"
-  content = jsonencode({
+# Settings the Streamlit app needs (no secrets: these IDs are public by design).
+locals {
+  ui_config = {
     environment          = var.environment
     region               = local.region
     user_pool_id         = module.cognito.user_pool_id
     user_pool_client_id  = module.cognito.ui_client_id
     identity_pool_id     = module.cognito.identity_pool_id
     invoke_function_name = module.invoke_lambda.function_name
-  })
+  }
+}
+
+# Written next to the UI when you run terraform apply on your own machine.
+resource "local_file" "ui_config" {
+  filename = "${local.code_dir}/UI/ui_config.json"
+  content  = jsonencode(local.ui_config)
+}
+
+# Also kept as an output, so AI_Harness_Code/UI/fetch_ui_config.py can rebuild
+# ui_config.json when the deploy ran somewhere else (GitHub Actions).
+output "ui_config" {
+  value = local.ui_config
 }
 
 output "harness_arn" {

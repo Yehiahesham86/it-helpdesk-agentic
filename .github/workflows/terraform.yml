@@ -100,7 +100,7 @@ jobs:
       - name: Python and JSON syntax
         working-directory: AI_Harness_Code
         run: |
-          python -m py_compile */lambda_function.py UI/streamlit_ui.py
+          python -m py_compile */lambda_function.py UI/streamlit_ui.py UI/fetch_ui_config.py
           for f in Jira_Tool_Lambda_code/inline_schema.json KB_Search_Lambda/tool_schema.json; do
             python -m json.tool "$f" > /dev/null && echo "ok $f"
           done

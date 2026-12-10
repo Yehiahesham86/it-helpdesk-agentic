@@ -153,7 +153,10 @@ inject_theme()
 # Settings written by Terraform
 # ---------------------------------------------------------------------------
 if not CONFIG_FILE.exists():
-    st.error(f"Missing {CONFIG_FILE.name}. Run `terraform apply` in the infra folder first - it creates this file.")
+    st.error(
+        f"Missing {CONFIG_FILE.name}. Create it with `python fetch_ui_config.py` "
+        "(reads the deployed settings from AWS), or run `terraform apply` in the infra folder."
+    )
     st.stop()
 
 CFG = json.loads(CONFIG_FILE.read_text())
