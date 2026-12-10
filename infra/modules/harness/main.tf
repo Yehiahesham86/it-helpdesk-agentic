@@ -65,6 +65,9 @@ locals {
   region               = data.aws_region.current.region
   partition            = data.aws_partition.current.partition
   agentcore_arn_prefix = "arn:${local.partition}:bedrock-agentcore:${local.region}:${local.account_id}"
+
+  # e.g. it_helpdesk_dev_agent (harness names allow no hyphens)
+  harness_name = "${replace(var.name, "-", "_")}_agent"
 }
 
 resource "aws_iam_role_policy" "harness" {
@@ -74,6 +77,26 @@ resource "aws_iam_role_policy" "harness" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      {
+        # Conversation memory. The harness creates an AgentCore Memory
+        # named <harness_name>-<random> by itself and reads/writes the chat
+        # history there, so access is limited to memories with that prefix.
+        Sid    = "ConversationMemory"
+        Effect = "Allow"
+        Action = [
+          "bedrock-agentcore:GetMemory",
+          "bedrock-agentcore:CreateEvent",
+          "bedrock-agentcore:GetEvent",
+          "bedrock-agentcore:ListEvents",
+          "bedrock-agentcore:DeleteEvent",
+          "bedrock-agentcore:ListSessions",
+          "bedrock-agentcore:ListActors",
+          "bedrock-agentcore:RetrieveMemoryRecords",
+          "bedrock-agentcore:ListMemoryRecords",
+          "bedrock-agentcore:GetMemoryRecord",
+        ]
+        Resource = "${local.agentcore_arn_prefix}:memory/${local.harness_name}-*"
+      },
       {
         Sid      = "ReadSkill"
         Effect   = "Allow"
@@ -138,7 +161,7 @@ resource "aws_iam_role_policy" "harness" {
 # --- The harness -------------------------------------------------------------------
 
 resource "aws_bedrockagentcore_harness" "this" {
-  harness_name       = "${replace(var.name, "-", "_")}_agent" # e.g. it_helpdesk_dev_agent (no hyphens allowed)
+  harness_name       = local.harness_name
   execution_role_arn = aws_iam_role.harness.arn
 
   model {

@@ -21,7 +21,6 @@ Jira settings live in Secrets Manager.
 | File | What it creates |
 |---|---|
 | `bootstrap/bootstrap_state.sh` | Creates the state bucket if missing (name from your account ID), turns on versioning + encryption, writes `backend.hcl`. Safe to run every time; CI runs it on every job |
-| `scripts/sync_kb.sh` | Re-indexes the knowledge base, retrying when Bedrock throttles (used by CI; works on your laptop too, from `infra/`) |
 | `providers.tf` | Provider versions, S3 backend, default tags |
 | `variables.tf` | All inputs (you set them in `terraform.tfvars`) |
 | `locals.tf` | Account, region and resource-name prefix |
@@ -63,7 +62,8 @@ terraform init -backend-config=backend.hcl
 terraform plan
 terraform apply
 
-# 3. Index the knowledge-base documents (first time + after changing KBDocs/)
+# 3. Index the knowledge-base documents (manual, first time + after changing KBDocs/).
+#    Needs a Titan Text Embeddings V2 quota above 0 (see "Good to know").
 terraform output -raw kb_sync_command      # copy and run the printed command
 
 # 4. Create an employee login for the UI
@@ -114,6 +114,7 @@ if you are finished with the project.
 * **Tool names.** The Gateway exposes the tools as `<target>___<tool>`, e.g.
   `jira___create_jira_ticket` and `kb___search_knowledge_base`. The system prompt refers to them
   by their tool name and the model matches them.
+* **KB indexing is manual.** The pipeline deploys the knowledge base and uploads `KBDocs/` to S3, but does not index it. Indexing calls Titan Text Embeddings V2, which needs an on-demand quota above 0 (Service Quotas → Amazon Bedrock; new accounts start at 0). Once you have it, run `kb_sync_command` or press *Sync* on the data source in the Bedrock console. Until then `search_knowledge_base` returns no results.
 * **Region.** Pass the same region to `bootstrap_state.sh` as `aws_region` in `terraform.tfvars` (default `us-east-1`).
 * **Secrets in state.** The Jira token and the Gemini key are write-only, so they are not in state. The Cognito M2M client
   secret is in state, because Cognito returns it as a normal attribute. The state bucket is
@@ -130,15 +131,14 @@ if you are finished with the project.
 |---|---|---|
 | Every push / PR | `check` | `terraform fmt -check`, `terraform validate`, Python and JSON syntax. Needs no AWS access |
 | PR to `main` | `plan` | `terraform plan` against the real state; the summary appears on the run page |
-| Push to `main` | `apply` | Waits for approval in the `dev` environment, then `terraform apply` and a KB re-index |
+| Push to `main` | `apply` | Waits for approval in the `dev` environment, then `terraform apply` |
 
 **Run by hand:** Actions → *terraform* → **Run workflow** → choose `action`:
 
 | Action | What it does |
 |---|---|
 | `plan` | Shows what would change |
-| `apply` | Deploys and re-indexes the KB (waits for approval) |
-| `sync-kb` | Only re-indexes the knowledge base |
+| `apply` | Deploys (waits for approval) |
 | `check` | Only the checks, no AWS |
 | `destroy` | Deletes everything. Type `destroy` in the *confirm* box; waits for approval. The state bucket and its history are kept |
 
