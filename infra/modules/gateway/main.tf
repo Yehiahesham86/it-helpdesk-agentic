@@ -9,7 +9,8 @@ data "aws_caller_identity" "current" {}
 # --- Gateway IAM role (lets the Gateway invoke the two Lambdas) ------------
 
 resource "aws_iam_role" "gateway" {
-  name = "${var.name}-gateway-role"
+  name                 = "${var.name}-gateway-role"
+  permissions_boundary = var.permissions_boundary
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

@@ -14,6 +14,16 @@
 #
 # The state bucket must exist: the first workflow run creates it, or run
 # infra/bootstrap/bootstrap_state.sh.
+#
+# Why the pipeline cannot make itself admin:
+#   * The deploy role and the permissions boundary are named OUTSIDE the
+#     project prefix (github-deploy-it-helpdesk, boundary-it-helpdesk), so the
+#     pipeline's IAM rights on "it-helpdesk-*" never cover them.
+#   * Every role the pipeline creates or changes must carry the boundary. Even
+#     if a role got AdministratorAccess attached, the boundary caps it to the
+#     few actions the app needs.
+#   * Explicit deny on changing the deploy role, the boundary policy, or
+#     removing a boundary.
 # =============================================================================
 
 terraform {
@@ -54,10 +64,20 @@ variable "project_name" {
 }
 
 data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
 
 locals {
   account_id = data.aws_caller_identity.current.account_id
+  partition  = data.aws_partition.current.partition
   prefix     = var.project_name # e.g. it-helpdesk-dev-... roles, buckets, functions
+
+  # Both deliberately outside "${local.prefix}-*" (see the header).
+  deploy_role_name = "github-deploy-${var.project_name}"
+  boundary_name    = "boundary-${var.project_name}"
+  boundary_arn     = "arn:${local.partition}:iam::${local.account_id}:policy/${local.boundary_name}"
+
+  arn_iam    = "arn:${local.partition}:iam::${local.account_id}"
+  arn_region = "${local.partition}:%s:${var.aws_region}:${local.account_id}"
 }
 
 # GitHub's token issuer. One per AWS account.
@@ -66,10 +86,41 @@ resource "aws_iam_openid_connect_provider" "github" {
   client_id_list = ["sts.amazonaws.com"]
 }
 
-# The role the workflow assumes. Only jobs of YOUR repo that run in the GitHub
-# environments "dev" (apply/destroy, with approval) or "plan-only" (plan) get it.
+# --- Permissions boundary ----------------------------------------------------------
+# The most any role of the app may ever do, whatever policies it gets. Lists
+# only what the Lambdas, harness, gateway, KB and UI roles actually use.
+resource "aws_iam_policy" "boundary" {
+  name        = local.boundary_name
+  description = "Upper limit for every ${local.prefix}-* role created by the pipeline."
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid    = "AppRuntimeOnly"
+      Effect = "Allow"
+      Action = [
+        "lambda:InvokeFunction",
+        "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams",
+        "xray:PutTraceSegments", "xray:PutTelemetryRecords",
+        "s3:GetObject", "s3:ListBucket",
+        "s3vectors:GetIndex", "s3vectors:PutVectors", "s3vectors:GetVectors", "s3vectors:DeleteVectors",
+        "s3vectors:QueryVectors", "s3vectors:ListVectors",
+        "bedrock:InvokeModel", "bedrock:Retrieve",
+        "bedrock-agentcore:*",
+        "secretsmanager:GetSecretValue",
+        "sns:Publish",
+        "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem",
+      ]
+      Resource = "*"
+    }]
+  })
+}
+
+# --- The role the workflow assumes ---------------------------------------------------
+# Only jobs of YOUR repo that run in the GitHub environments "dev"
+# (apply/destroy, with approval) or "plan-only" (plan) get it.
 resource "aws_iam_role" "deploy" {
-  name                 = "${local.prefix}-github-deploy"
+  name                 = local.deploy_role_name
   max_session_duration = 3600
 
   assume_role_policy = jsonencode({
@@ -91,31 +142,46 @@ resource "aws_iam_role" "deploy" {
   })
 }
 
-# What the pipeline may do: only the services this project uses. IAM - the
-# risky part - is limited to roles/policies whose names start with the project
-# prefix, so the pipeline cannot touch any other identity in the account.
+# What the pipeline may do. Resources are limited to the project prefix
+# wherever the service names them; services that only use generated IDs
+# (Bedrock, AgentCore, Cognito) cannot be limited by name and are allowed
+# account-wide.
 resource "aws_iam_role_policy" "deploy" {
-  name = "deploy-it-helpdesk"
+  name = "deploy-${local.prefix}"
   role = aws_iam_role.deploy.id
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
-        Sid    = "ProjectServices"
+        # Resources named "${local.prefix}-*".
+        Sid    = "ProjectNamedResources"
         Effect = "Allow"
-        Action = [
-          "bedrock:*",
-          "bedrock-agentcore:*",
-          "s3vectors:*",
-          "cognito-idp:*",
-          "cognito-identity:*",
-          "logs:*",
-          "lambda:*",
-          "dynamodb:*",
-          "sns:*",
-          "secretsmanager:*",
+        Action = ["lambda:*", "sns:*", "dynamodb:*", "s3vectors:*", "secretsmanager:*", "logs:*"]
+        Resource = [
+          "arn:${format(local.arn_region, "lambda")}:function:${local.prefix}-*",
+          "arn:${format(local.arn_region, "sns")}:${local.prefix}-*",
+          "arn:${format(local.arn_region, "dynamodb")}:table/${local.prefix}-*",
+          "arn:${format(local.arn_region, "s3vectors")}:bucket/${local.prefix}-*",
+          "arn:${format(local.arn_region, "secretsmanager")}:secret:${local.prefix}-*",
+          # Secrets that AgentCore Identity creates for the credential providers.
+          "arn:${format(local.arn_region, "secretsmanager")}:secret:bedrock-agentcore-identity!*",
+          "arn:${format(local.arn_region, "logs")}:log-group:/aws/lambda/${local.prefix}-*",
+          "arn:${format(local.arn_region, "logs")}:log-group:/aws/bedrock-agentcore/*",
         ]
+      },
+      {
+        # List calls that AWS only allows on "*".
+        Sid      = "ReadOnlyLists"
+        Effect   = "Allow"
+        Action   = ["logs:DescribeLogGroups", "lambda:ListFunctions", "secretsmanager:ListSecrets"]
+        Resource = "*"
+      },
+      {
+        # Services whose resources get generated IDs, not our names.
+        Sid      = "IdBasedServices"
+        Effect   = "Allow"
+        Action   = ["bedrock:*", "bedrock-agentcore:*", "cognito-idp:*", "cognito-identity:*"]
         Resource = "*"
       },
       {
@@ -123,23 +189,62 @@ resource "aws_iam_role_policy" "deploy" {
         Sid      = "ProjectBuckets"
         Effect   = "Allow"
         Action   = ["s3:*"]
-        Resource = ["arn:aws:s3:::${local.prefix}-*", "arn:aws:s3:::${local.prefix}-*/*"]
+        Resource = ["arn:${local.partition}:s3:::${local.prefix}-*", "arn:${local.partition}:s3:::${local.prefix}-*/*"]
       },
       {
-        Sid    = "ProjectIam"
+        # Creating a role or changing what it may do: only with the boundary on it.
+        Sid    = "ProjectRolesWithBoundary"
         Effect = "Allow"
-        Action = ["iam:*"]
-        Resource = [
-          "arn:aws:iam::${local.account_id}:role/${local.prefix}-*",
-          "arn:aws:iam::${local.account_id}:policy/${local.prefix}-*",
+        Action = [
+          "iam:CreateRole", "iam:PutRolePermissionsBoundary",
+          "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy",
         ]
+        Resource  = "${local.arn_iam}:role/${local.prefix}-*"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = local.boundary_arn } }
+      },
+      {
+        # Everything else on project roles (read, tag, trust policy, delete, pass to a service).
+        Sid    = "ProjectRolesOther"
+        Effect = "Allow"
+        Action = [
+          "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
+          "iam:ListInstanceProfilesForRole", "iam:ListRoleTags", "iam:TagRole", "iam:UntagRole",
+          "iam:UpdateRole", "iam:UpdateRoleDescription", "iam:UpdateAssumeRolePolicy",
+          "iam:DeleteRole", "iam:PassRole",
+        ]
+        Resource = "${local.arn_iam}:role/${local.prefix}-*"
+      },
+      {
+        # Read AWS managed policies (e.g. AWSLambdaBasicExecutionRole).
+        Sid      = "ReadPolicies"
+        Effect   = "Allow"
+        Action   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"]
+        Resource = "arn:${local.partition}:iam::aws:policy/*"
       },
       {
         # Some services create their own "service-linked" role on first use.
         Sid      = "ServiceLinkedRoles"
         Effect   = "Allow"
         Action   = ["iam:CreateServiceLinkedRole", "iam:GetRole"]
-        Resource = "arn:aws:iam::${local.account_id}:role/aws-service-role/*"
+        Resource = "${local.arn_iam}:role/aws-service-role/*"
+      },
+      {
+        # Never change the pipeline's own role or the boundary policy. (They are
+        # outside the prefix anyway; this deny makes it explicit.)
+        Sid    = "NoSelfEdit"
+        Effect = "Deny"
+        Action = [
+          "iam:Create*", "iam:Delete*", "iam:Put*", "iam:Attach*", "iam:Detach*", "iam:Update*",
+          "iam:SetDefaultPolicyVersion", "iam:Tag*", "iam:Untag*",
+        ]
+        Resource = [aws_iam_role.deploy.arn, local.boundary_arn]
+      },
+      {
+        # Never remove a boundary from any role.
+        Sid      = "KeepBoundaries"
+        Effect   = "Deny"
+        Action   = ["iam:DeleteRolePermissionsBoundary"]
+        Resource = "*"
       },
     ]
   })
@@ -148,4 +253,9 @@ resource "aws_iam_role_policy" "deploy" {
 output "role_arn" {
   description = "Put this in the GitHub repository variable AWS_ROLE_ARN."
   value       = aws_iam_role.deploy.arn
+}
+
+output "permissions_boundary_name" {
+  description = "Must match TF_VAR_permissions_boundary_name in the workflow."
+  value       = aws_iam_policy.boundary.name
 }

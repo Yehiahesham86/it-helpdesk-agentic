@@ -1,8 +1,8 @@
 # CI/CD for the IT Helpdesk AI Harness.
 #
 # Automatic runs (never change AWS):
-#   Every push / pull request : check - fmt, validate, unit tests, JSON syntax (no AWS needed)
-#   Push / pull request to main: plan  - shows what would change in AWS
+#   Push to master / pull request: check - fmt, validate, unit tests, JSON syntax (no AWS needed)
+#   Push / pull request to master: plan  - shows what would change in AWS
 #
 # Changing AWS is manual only: Actions tab > terraform > "Run workflow" >
 #   plan | apply | check | destroy  (destroy: type "destroy" to confirm)
@@ -28,9 +28,9 @@ name: terraform
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
     inputs:
       action:
@@ -77,6 +77,8 @@ env:
   TF_VAR_jira_api_token: ${{ secrets.JIRA_API_TOKEN }}
   TF_VAR_jira_secret_version: ${{ vars.JIRA_SECRET_VERSION || '1' }}
   TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+  # Every IAM role gets this boundary; the deploy role may not create roles without it.
+  TF_VAR_permissions_boundary_name: boundary-it-helpdesk
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -125,7 +127,7 @@ jobs:
       always() && (needs.check.result == 'success' || needs.check.result == 'skipped')
       && (
         github.event_name == 'pull_request'
-        || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        || (github.event_name == 'push' && github.ref == 'refs/heads/master')
         || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["plan","apply","destroy"]'), inputs.action))
       )
     runs-on: ubuntu-latest

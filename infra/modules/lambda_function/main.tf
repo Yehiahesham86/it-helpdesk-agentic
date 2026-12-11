@@ -13,7 +13,8 @@ data "archive_file" "code" {
 }
 
 resource "aws_iam_role" "this" {
-  name = "${var.name}-role"
+  name                 = "${var.name}-role"
+  permissions_boundary = var.permissions_boundary
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

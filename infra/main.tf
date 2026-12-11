@@ -30,6 +30,8 @@ module "knowledge_base" {
   embedding_model_id   = var.embedding_model_id
   embedding_dimensions = var.embedding_dimensions
   force_destroy        = var.force_destroy
+
+  permissions_boundary = local.permissions_boundary_arn
 }
 
 # --- Jira + alerts --------------------------------------------------------------
@@ -92,6 +94,8 @@ module "jira_lambda" {
       },
     ]
   })
+
+  permissions_boundary = local.permissions_boundary_arn
 }
 
 # Gateway tool "search_knowledge_base" -> Bedrock Knowledge Base
@@ -113,6 +117,8 @@ module "kb_search_lambda" {
       Resource = module.knowledge_base.arn
     }]
   })
+
+  permissions_boundary = local.permissions_boundary_arn
 }
 
 # Called by the Streamlit UI -> starts the agent (harness)
@@ -141,6 +147,8 @@ module "invoke_lambda" {
       ]
     }]
   })
+
+  permissions_boundary = local.permissions_boundary_arn
 }
 
 # --- Login (Cognito) ----------------------------------------------------------------
@@ -149,6 +157,8 @@ module "cognito" {
   source            = "./modules/cognito"
   name              = local.name
   invoke_lambda_arn = module.invoke_lambda.arn # the only thing employees may call
+
+  permissions_boundary = local.permissions_boundary_arn
 }
 
 # --- Agent: Gateway (tools) + Harness ------------------------------------------------
@@ -170,6 +180,8 @@ module "gateway" {
       schema_file = "${local.code_dir}/KB_Search_Lambda/tool_schema.json"
     }
   }
+
+  permissions_boundary = local.permissions_boundary_arn
 }
 
 module "harness" {
@@ -190,4 +202,6 @@ module "harness" {
   m2m_client_id           = module.cognito.m2m_client_id
   m2m_client_secret       = module.cognito.m2m_client_secret
   m2m_credentials_version = var.cognito_m2m_credentials_version
+
+  permissions_boundary = local.permissions_boundary_arn
 }

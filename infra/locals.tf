@@ -15,4 +15,10 @@ locals {
 
   # Where the application code and documents live.
   code_dir = "${path.module}/../AI_Harness_Code"
+
+  # Boundary on every IAM role (null = none). See infra/github_oidc.
+  permissions_boundary_arn = (
+    var.permissions_boundary_name == null ? null
+    : "arn:${local.partition}:iam::${local.account_id}:policy/${var.permissions_boundary_name}"
+  )
 }

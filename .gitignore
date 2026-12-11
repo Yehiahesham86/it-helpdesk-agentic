@@ -17,3 +17,6 @@ AI_Harness_Code/UI/ui_config.json
 # Python
 __pycache__/
 .venv/
+
+# Office lock files
+~$*

@@ -13,7 +13,8 @@ def fn(monkeypatch):
     monkeypatch.setenv("HARNESS_ARN", "arn:aws:bedrock-agentcore:us-east-1:111111111111:harness/test")
     module = load_lambda("InvokeHarness_lambda")
     module.cognito = mock.MagicMock()
-    module.cognito.get_user.return_value = {"UserAttributes": [{"Name": "sub", "Value": SUB}]}
+    module.cognito.get_user.return_value = {"UserAttributes": [{"Name": "sub", "Value": SUB},
+                                                               {"Name": "email", "Value": "ana@example.com"}]}
     module.agentcore = mock.MagicMock()
     module.agentcore.invoke_harness.return_value = {
         "stream": [
@@ -39,6 +40,12 @@ def test_session_is_bound_to_the_signed_in_user(fn):
     session = fn.agentcore.invoke_harness.call_args.kwargs["runtimeSessionId"]
     assert session == f"{SUB}-{CONVERSATION}"
     assert len(session) >= 33  # AgentCore minimum
+
+
+def test_agent_is_told_who_is_asking(fn):
+    fn.lambda_handler(event(), None)
+    text = fn.agentcore.invoke_harness.call_args.kwargs["messages"][0]["content"][0]["text"]
+    assert text == "[Signed-in employee: ana@example.com]\nVPN down"
 
 
 def test_someone_elses_session_id_cannot_be_used(fn):

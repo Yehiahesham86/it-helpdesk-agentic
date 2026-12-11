@@ -37,7 +37,7 @@ sequenceDiagram
     H->>GW: search_knowledge_base (JWT checked)
     GW->>KB: Retrieve troubleshooting steps
     H->>GW: create_jira_ticket
-    GW->>J: Idempotency key in DynamoDB, then Jira REST API, SNS alert
+    GW->>J: Idempotency key (requester + ticket) in DynamoDB, then Jira REST API, SNS alert
     J-->>H: SCRUM-42
     H-->>L: Reply (streamed)
     L-->>UI: Reply + ticket key
@@ -52,9 +52,9 @@ The numbered version of this flow is on slide 3 of
 |---|---|
 | Tools | All tools sit behind one AgentCore Gateway (MCP). The harness authenticates with a Cognito M2M token; the Gateway verifies it (`CUSTOM_JWT`). |
 | Chat ownership | The Invoke Lambda asks Cognito who owns the caller's access token and builds the session ID as `<user sub>-<conversation id>`. A leaked conversation ID cannot open someone else's chat. |
-| Duplicate tickets | The Jira tool writes an idempotency key (hash of the ticket) to DynamoDB with a conditional write before calling Jira. A repeated call returns the first ticket. Keys expire via TTL. |
+| Duplicate tickets | The Jira tool writes an idempotency key (hash of requester + ticket) to DynamoDB with a conditional write before calling Jira. The key is reserved for 60 s, so a run that dies frees it quickly; once the ticket exists it is kept 15 min and a repeated call returns the first ticket. Two employees with the same complaint get separate tickets. Keys expire via TTL. |
 | Secrets | Gemini key and Jira token are Terraform **write-only** arguments: stored in AgentCore Identity / Secrets Manager, never in state or code. |
-| CI/CD | GitHub OIDC role (no stored keys), IAM limited to `it-helpdesk-*`. Push and PR run checks, tests and `plan`; `apply`/`destroy` are manual with an approval gate. |
+| CI/CD | GitHub OIDC role (no stored keys). Every role it creates must carry a permissions boundary, and the role itself sits outside the project prefix, so the pipeline cannot grant itself admin. Push to `master` and PRs run checks, tests and `plan`; `apply`/`destroy` are manual with an approval gate. |
 | State | S3 backend with native lock file, created automatically; versioning keeps every state, and each run's plan is archived next to it. |
 | Infrastructure | Terraform modules per building block (`infra/modules/*`), wired in `infra/main.tf`. Nothing hardcoded: account, region and names come from data sources and variables. |
 
@@ -91,7 +91,7 @@ python -m pytest tests -q
 ```
 
 They cover input validation, user-bound sessions, error handling and the
-idempotency logic of all three Lambdas. CI runs them on every push.
+idempotency logic of all three Lambdas. CI runs them on every push to `master` and every pull request.
 
 ## Tech stack
 

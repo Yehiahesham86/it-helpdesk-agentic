@@ -30,3 +30,9 @@ variable "timeout" {
   type        = number
   default     = 30
 }
+
+variable "permissions_boundary" {
+  description = "ARN of the IAM permissions boundary for this module's role(s), or null for none."
+  type        = string
+  default     = null
+}

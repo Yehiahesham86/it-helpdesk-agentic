@@ -71,3 +71,9 @@ variable "m2m_credentials_version" {
   description = "Increase by 1 if the Cognito M2M client is re-created."
   type        = number
 }
+
+variable "permissions_boundary" {
+  description = "ARN of the IAM permissions boundary for this module's role(s), or null for none."
+  type        = string
+  default     = null
+}

@@ -45,7 +45,8 @@ resource "aws_bedrockagentcore_oauth2_credential_provider" "cognito" {
 # --- Execution role of the harness ---------------------------------------------
 
 resource "aws_iam_role" "harness" {
-  name = "${var.name}-harness-role"
+  name                 = "${var.name}-harness-role"
+  permissions_boundary = var.permissions_boundary
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

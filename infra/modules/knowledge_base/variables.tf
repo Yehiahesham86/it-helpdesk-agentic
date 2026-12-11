@@ -22,3 +22,9 @@ variable "force_destroy" {
   description = "Delete the vector bucket on destroy even if it has vectors."
   type        = bool
 }
+
+variable "permissions_boundary" {
+  description = "ARN of the IAM permissions boundary for this module's role(s), or null for none."
+  type        = string
+  default     = null
+}

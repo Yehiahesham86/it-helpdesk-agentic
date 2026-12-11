@@ -131,8 +131,8 @@ if you are finished with the project.
 
 | Trigger | Job | What it does |
 |---|---|---|
-| Every push / PR | `check` | `terraform fmt -check`, `terraform validate`, unit tests (`tests/`, AWS mocked), JSON syntax |
-| Push / PR to `main` | `plan` | `terraform plan` against the real state; summary on the run page |
+| Push to `master` / PR | `check` | `terraform fmt -check`, `terraform validate`, unit tests (`tests/`, AWS mocked), JSON syntax |
+| Push / PR to `master` | `plan` | `terraform plan` against the real state; summary on the run page |
 
 **Changing AWS is manual:** Actions → *terraform* → **Run workflow** → choose `action`:
 
@@ -143,7 +143,7 @@ if you are finished with the project.
 | `check` | Only the checks, no AWS |
 | `destroy` | Deletes everything. Type `destroy` in the *confirm* box; waits for approval. The state bucket and its history are kept |
 
-* **AWS login: GitHub OIDC.** The job gets a short-lived token from GitHub and swaps it for temporary credentials of the role created by `github_oidc/` (`AWS_ROLE_ARN` variable). No AWS key is stored in GitHub. The role trusts only this repository's jobs in the `dev` and `plan-only` environments, and its IAM rights are limited to `it-helpdesk-*` roles and policies.
+* **AWS login: GitHub OIDC.** The job gets a short-lived token from GitHub and swaps it for temporary credentials of the role created by `github_oidc/` (`AWS_ROLE_ARN` variable). No AWS key is stored in GitHub. The role trusts only this repository's jobs in the `dev` and `plan-only` environments. The role is named `github-deploy-it-helpdesk`, outside the project prefix, so it cannot edit itself. Every role it creates must carry the permissions boundary `boundary-it-helpdesk`, which caps that role to the few actions the app uses, even if a broader policy were attached. Lambda, SNS, DynamoDB, S3, S3 Vectors, Secrets Manager and log groups are limited to `it-helpdesk-*` names; Bedrock, AgentCore and Cognito use generated IDs, so those services are allowed account-wide.
 * **Values:** `terraform.tfvars` is never committed, so CI passes the same values as `TF_VAR_*` from GitHub variables and secrets. The list is in `SETUP.md`.
 * **State bucket:** created automatically on the first run (`it-helpdesk-tfstate-<account-id>`); no bucket name to configure.
 * **History:** S3 versioning keeps every old version of `terraform.tfstate`. Every run also saves its plan in `it-helpdesk/dev/plans/<time>_run<id>_<action>/`: `tfplan` (the exact plan that was applied), `plan.txt` (readable), `info.txt` (commit, branch, who, link to the run) and `apply.txt` (apply output).

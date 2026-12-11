@@ -70,7 +70,8 @@ resource "aws_cognito_identity_pool" "ui" {
 
 # Role that signed-in employees get. It can do exactly one thing.
 resource "aws_iam_role" "ui_user" {
-  name = "${var.name}-ui-user-role"
+  name                 = "${var.name}-ui-user-role"
+  permissions_boundary = var.permissions_boundary
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

@@ -119,3 +119,13 @@ variable "force_destroy" {
   type        = bool
   default     = true
 }
+
+variable "permissions_boundary_name" {
+  description = <<-EOT
+    Name of the IAM permissions boundary every role must carry (created by
+    infra/github_oidc). Set by CI, where it is required: the deploy role may
+    only create roles that have it. Leave null for a laptop deploy without it.
+  EOT
+  type        = string
+  default     = null
+}

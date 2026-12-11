@@ -46,8 +46,15 @@ terraform apply -var github_repo="YOUR-USER/YOUR-REPO"
 2. *Settings → Environments*: create `dev` with **Required reviewers** (approval for apply/destroy)
    and `plan-only` (no protection).
 
-The role only trusts jobs of your repository running in those two environments,
-and its IAM rights are limited to resources named `it-helpdesk-*`.
+The role only trusts jobs of your repository running in those two environments.
+The role is named `github-deploy-it-helpdesk`, outside the project prefix, so it cannot edit itself.
+Every role it creates must carry the permissions boundary `boundary-it-helpdesk`, which caps that role to the few actions the app uses, even if a broader policy were attached.
+Lambda, SNS, DynamoDB, S3, S3 Vectors, Secrets Manager and log groups are limited to `it-helpdesk-*` names; Bedrock, AgentCore and Cognito use generated IDs, so those services are allowed account-wide.
+
+**Upgrading from the old role** (`it-helpdesk-github-deploy`): run the `terraform apply`
+above again. It creates `github-deploy-it-helpdesk` and the boundary and deletes the old
+role. Put the new `role_arn` in `AWS_ROLE_ARN`. The next pipeline `apply` adds the boundary
+to the existing app roles.
 
 The state bucket must exist before `terraform init` above: run
 `bash infra/bootstrap/bootstrap_state.sh` once, or run the workflow once (it creates it).
@@ -58,7 +65,7 @@ GitHub → *Actions → terraform → Run workflow* → action **apply** (waits 
 
 | Action | What it does |
 |---|---|
-| `plan` | Shows what would change (also runs on every push and pull request) |
+| `plan` | Shows what would change (also runs on every push to `master` and every pull request) |
 | `apply` | Plans, then applies exactly that plan |
 | `check` | fmt, validate, unit tests (no AWS) |
 | `destroy` | Deletes everything; type `destroy` in the confirm box |

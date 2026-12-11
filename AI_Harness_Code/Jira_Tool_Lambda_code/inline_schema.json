@@ -16,10 +16,15 @@
         "priority": {
           "type": "string",
           "description": "High, Medium or Low (see the it-ticket skill)."
+        },
+        "requester": {
+          "type": "string",
+          "description": "Email of the signed-in employee, copied exactly from the [Signed-in employee: ...] line of the conversation."
         }
       },
       "required": [
-        "summary"
+        "summary",
+        "requester"
       ]
     },
     "outputSchema": {

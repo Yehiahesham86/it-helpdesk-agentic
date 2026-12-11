@@ -37,7 +37,8 @@ resource "aws_s3vectors_index" "kb" {
 # --- IAM role the knowledge base uses ---------------------------------------
 
 resource "aws_iam_role" "kb" {
-  name = "${var.name}-kb-role"
+  name                 = "${var.name}-kb-role"
+  permissions_boundary = var.permissions_boundary
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

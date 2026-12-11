@@ -317,7 +317,7 @@ function label(s, text, x, y, w, o = {}) {
     ["Get a tool token", "Harness gets an M2M access token from Cognito (client credentials).", CAT.security],
     ["Call the Gateway", "Every tool call goes to the Gateway, which verifies the JWT.", CAT.ai],
     ["Search the KB", "search_knowledge_base → KB search Lambda → Bedrock KB (S3 Vectors).", CAT.ai],
-    ["Create the ticket", "create_jira_ticket → Jira Lambda: idempotency key in DynamoDB, then Jira.", CAT.security],
+    ["Create the ticket", "create_jira_ticket → Jira Lambda: requester + ticket key in DynamoDB, then Jira.", CAT.security],
     ["Notify", "Lambda publishes to SNS; the issue key flows back to the UI.", CAT.integration],
   ];
   steps.forEach(([t, d, col], i) => {
@@ -439,9 +439,9 @@ function label(s, text, x, y, w, o = {}) {
   }
 
   const stages = [
-    ["Trigger", "Push or pull request to main, or Run workflow", "push · PR · manual", I.branch, CAT.external],
-    ["check", "fmt · validate · pytest · JSON syntax. No AWS access", "every push + PR", I.check, CAT.compute],
-    ["plan", "State bucket ready → init → plan, saved to S3", "push / PR to main", I.plan, CAT.terraform],
+    ["Trigger", "Push or pull request to master, or Run workflow", "push · PR · manual", I.branch, CAT.external],
+    ["check", "fmt · validate · pytest · JSON syntax. No AWS access", "push to master + PR", I.check, CAT.compute],
+    ["plan", "State bucket ready → init → plan, saved to S3", "push / PR to master", I.plan, CAT.terraform],
     ["Approval", "GitHub environment dev, required reviewer", "apply / destroy only", I.approve, CAT.security],
     ["apply", "Applies exactly the saved plan; log stored next to it", "manual", I.play, CAT.ai],
   ];
@@ -468,7 +468,7 @@ function label(s, text, x, y, w, o = {}) {
   const PY = 4.0, PH = 2.85;
   panel(s5, 0.5, PY, 6.1, PH, "Keyless AWS login (GitHub OIDC)", "oidc-panel");
   const hops = [["GitHub job", "OIDC token", I.github, C.text1, false], ["AWS STS", "temp. credentials", A.iam, null, true],
-    ["Deploy role", "it-helpdesk-github-deploy", A.iam, null, true]];
+    ["Deploy role", "github-deploy-it-helpdesk", A.iam, null, true]];
   hops.forEach(([n, c, ic, col, aws], i) => {
     const x = 0.7 + i * 1.98;
     card(s5, { id: "hop-" + i, x, y: PY + 0.6, w: 1.72, h: 0.85, aws: aws ? ic : undefined, ic, color: col,
@@ -477,7 +477,7 @@ function label(s, text, x, y, w, o = {}) {
   });
   s5.addText([
     { text: "Trusts only this repository, in environments dev and plan-only", options: { bullet: true, breakLine: true } },
-    { text: "IAM rights limited to it-helpdesk-* roles, policies and buckets", options: { bullet: true } },
+    { text: "Cannot edit itself; every role it creates carries a permissions boundary", options: { bullet: true } },
   ], { x: 0.7, y: PY + 1.75, w: 5.75, h: 0.9, fontSize: 14, color: C.text1, margin: 0, valign: "top",
     paraSpaceAfter: 4, isTextBox: true, objectName: "oidc-bullets" });
 
@@ -495,7 +495,7 @@ function label(s, text, x, y, w, o = {}) {
     { text: "  one Terraform job at a time" },
   ], { x: 7.75, y: PY + 0.6, w: 4.95, h: 2.0, fontSize: 14, color: C.text2, margin: 0, valign: "top",
     paraSpaceAfter: 5, isTextBox: true, objectName: "audit-text" });
-  s5.addNotes("Pushes and pull requests never change AWS: they run check, and plan for main. apply and destroy are " +
+  s5.addNotes("Pushes and pull requests never change AWS: they run check, and plan for master. apply and destroy are " +
     "started by hand from the Actions tab, wait for a reviewer in the GitHub environment dev, and apply exactly the plan " +
     "that was saved to S3 (destroy also needs the word destroy typed in). The workflow logs in through GitHub OIDC, so no " +
     "AWS keys are stored in GitHub; the role is created once from infra/github_oidc.");
@@ -508,11 +508,11 @@ function label(s, text, x, y, w, o = {}) {
       A.agentcore, true],
     ["Chats bound to the user", "Cognito names the token's owner; session = user sub + conversation ID. A leaked ID opens nothing.",
       A.cognito, true],
-    ["No duplicate tickets", "Conditional write of the ticket hash to DynamoDB before Jira; a retry returns the first ticket.",
+    ["No duplicate tickets", "Requester + ticket hash reserved in DynamoDB for 60 s, kept 15 min once created; a retry gets the first ticket.",
       I.s3, false, CAT.storage],
     ["Secrets never in state", "Gemini key and Jira token are write-only, kept in AgentCore Identity and Secrets Manager.",
       A.secrets, true],
-    ["Keyless, gated delivery", "OIDC role, no stored AWS keys; apply and destroy are manual, approved, and use the saved plan.",
+    ["Keyless, gated delivery", "OIDC role, no stored keys, boundary on every role it creates; apply is manual, approved, uses the saved plan.",
       I.github, false, C.text1],
     ["Tested before every deploy", "pytest covers validation, user-bound sessions, errors and idempotency, with AWS and Jira mocked.",
       I.vial, false, CAT.compute],
